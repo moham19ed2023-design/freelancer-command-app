@@ -27,3 +27,9 @@ export {
   OAUTH_TOKEN_OWNER_KIND, OAUTH_PENDING_KIND,
 } from "./mcp-oauth.js";
 export { createCloudflareProvisioner, splitSqlStatements, ProvisioningError } from "./provisioning.js";
+export {
+  PLATFORM_VERSION, PLUGIN_PERMISSIONS, PluginError, createPluginRegistry,
+  validatePluginManifest, canonicalPluginManifest, computePluginDigest, verifyPluginPackage,
+  parsePluginSemver, comparePluginSemver, satisfiesPluginRange,
+  samplePluginManifests, samplePluginPackages,
+} from "./plugins.js";

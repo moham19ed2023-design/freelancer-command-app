@@ -22,6 +22,8 @@ export class InMemoryStore {
     this.executions = new Map();
     this.agents = new Map();
     this.agentMemory = new Map();
+    this.pluginInstalls = new Map();
+    this.pluginRepos = new Map();
   }
 
   async putWorkflow(w) { this.workflows.set(w.id, clone(w)); return clone(w); }
@@ -170,4 +172,15 @@ export class InMemoryStore {
   async clearAgentMemory(agentId) {
     for (const [mid, m] of [...this.agentMemory.entries()]) if (m.agentId === agentId) this.agentMemory.delete(mid);
   }
+  async putPluginInstall(r) { this.pluginInstalls.set(r.id, clone(r)); return clone(r); }
+  async getPluginInstall(id) { return clone(this.pluginInstalls.get(id) || null); }
+  async listPluginInstalls() { return [...this.pluginInstalls.values()].map(clone); }
+  async deletePluginInstall(id) {
+    this.pluginInstalls.delete(id);
+    for (const [cid, c] of [...this.credentials.entries()]) if (c.ownerKind === "plugin" && c.ownerId === id) this.credentials.delete(cid);
+  }
+  async putPluginRepo(r) { this.pluginRepos.set(r.id, clone(r)); return clone(r); }
+  async getPluginRepo(id) { return clone(this.pluginRepos.get(id) || null); }
+  async listPluginRepos() { return [...this.pluginRepos.values()].map(clone); }
+  async deletePluginRepo(id) { this.pluginRepos.delete(id); }
 }

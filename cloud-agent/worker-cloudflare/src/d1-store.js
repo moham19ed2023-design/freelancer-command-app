@@ -293,4 +293,48 @@ export class D1Store {
   }
   async deleteAgentMemory(id) { await this.stmt(`DELETE FROM agent_memory WHERE id=?`, id).run(); }
   async clearAgentMemory(agentId) { await this.stmt(`DELETE FROM agent_memory WHERE agent_id=?`, agentId).run(); }
+
+  /* --- Plugins (Phase 7): installs persist for rehydrate on restart --- */
+  _rowPluginInstall(r) {
+    return r ? {
+      id: r.id, manifest: pj(r.manifest_json) || {}, version: r.version,
+      enabled: !!r.enabled, grantedPermissions: pj(r.permissions_json) || [],
+      signatureStatus: r.signature_status, signer: r.signer || null,
+      status: r.status, bridgeIds: pj(r.bridge_ids_json) || [],
+      nodeTypes: pj(r.node_types_json) || [], history: pj(r.history_json) || [],
+      installedAt: r.installed_at, updatedAt: r.updated_at,
+    } : null;
+  }
+  async putPluginInstall(rec) {
+    await this.stmt(`INSERT INTO plugin_installs (id,manifest_json,version,enabled,permissions_json,signature_status,signer,status,bridge_ids_json,node_types_json,history_json,installed_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET manifest_json=excluded.manifest_json,version=excluded.version,enabled=excluded.enabled,permissions_json=excluded.permissions_json,signature_status=excluded.signature_status,signer=excluded.signer,status=excluded.status,bridge_ids_json=excluded.bridge_ids_json,node_types_json=excluded.node_types_json,history_json=excluded.history_json,updated_at=excluded.updated_at`,
+      rec.id, js(rec.manifest || {}), rec.version, b(rec.enabled !== false), js(rec.grantedPermissions || []),
+      rec.signatureStatus || "unsigned", rec.signer || null, rec.status || "installed",
+      js(rec.bridgeIds || []), js(rec.nodeTypes || []), js(rec.history || []), rec.installedAt, rec.updatedAt).run();
+    return this.getPluginInstall(rec.id);
+  }
+  async getPluginInstall(id) { return this._rowPluginInstall(await this.stmt(`SELECT * FROM plugin_installs WHERE id=?`, id).first()); }
+  async listPluginInstalls() {
+    const res = await this.stmt(`SELECT * FROM plugin_installs ORDER BY installed_at`).all();
+    return (res.results || []).map((r) => this._rowPluginInstall(r));
+  }
+  async deletePluginInstall(id) {
+    await this.stmt(`DELETE FROM credentials WHERE owner_kind='plugin' AND owner_id=?`, id).run();
+    await this.stmt(`DELETE FROM plugin_installs WHERE id=?`, id).run();
+  }
+  _rowPluginRepo(r) {
+    return r ? { id: r.id, name: r.name, url: r.url, trustTier: r.trust_tier, createdAt: r.created_at, updatedAt: r.updated_at } : null;
+  }
+  async putPluginRepo(r) {
+    await this.stmt(`INSERT INTO plugin_repos (id,name,url,trust_tier,created_at,updated_at) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name,url=excluded.url,trust_tier=excluded.trust_tier,updated_at=excluded.updated_at`,
+      r.id, r.name, r.url, r.trustTier || "L0_unverified", r.createdAt, r.updatedAt).run();
+    return this.getPluginRepo(r.id);
+  }
+  async getPluginRepo(id) { return this._rowPluginRepo(await this.stmt(`SELECT * FROM plugin_repos WHERE id=?`, id).first()); }
+  async listPluginRepos() {
+    const res = await this.stmt(`SELECT * FROM plugin_repos ORDER BY created_at`).all();
+    return (res.results || []).map((r) => this._rowPluginRepo(r));
+  }
+  async deletePluginRepo(id) { await this.stmt(`DELETE FROM plugin_repos WHERE id=?`, id).run(); }
 }

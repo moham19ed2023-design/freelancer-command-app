@@ -132,12 +132,17 @@ function systemPrompt(agent) {
   ].filter(Boolean).join("\n");
 }
 
-export function createAgentRuntime({ store, registry, policy, vault = null, providers, financeHost = null, notifySenders = {}, workflowService = null, mcpGateway = null, now = () => new Date().toISOString(), maxDelegationDepth = 2 }) {
+export function createAgentRuntime({ store, registry, policy, vault = null, providers, financeHost = null, notifySenders = {}, workflowService = null, mcpGateway = null, pluginRegistry = null, now = () => new Date().toISOString(), maxDelegationDepth = 2 }) {
   if (!registry || !policy || !providers) throw new Error("agent runtime requires registry, policy and providers");
   const dayOf = () => now().slice(0, 10);
 
   async function toolsForAgent(agent) {
     const out = agentToolSchemas(agent);
+    if (pluginRegistry) {
+      for (const t of await pluginRegistry.toolsForAgent(agent)) {
+        if (!out.some((x) => x.name === t.name)) out.push({ name: t.name, description: t.description, parameters: t.parameters });
+      }
+    }
     for (const entry of agent.toolAllowlist || []) {
       if (!entry.startsWith("mcp:")) continue;
       const rest = entry.slice(4);
@@ -159,6 +164,10 @@ export function createAgentRuntime({ store, registry, policy, vault = null, prov
   }
 
   async function executeTool(agent, name, args, ctx) {
+    if (pluginRegistry && !name.startsWith("mcp:") && !AGENT_TOOL_CATALOG[name]) {
+      const pluginOut = await pluginRegistry.executeAgentTool(name, args || {}, { approval: ctx.approval || null, actor: "agent:" + agent.id });
+      if (pluginOut !== null && pluginOut !== undefined) return pluginOut;
+    }
     if (name.startsWith("mcp:")) {
       if (!mcpGateway) throw new Error("mcp gateway unavailable");
       const parts = name.split(":");
@@ -294,6 +303,7 @@ export function createAgentRuntime({ store, registry, policy, vault = null, prov
           continue;
         }
         let riskClass = (AGENT_TOOL_CATALOG[tc.name] || {}).riskClass;
+        if (!riskClass && pluginRegistry) riskClass = await pluginRegistry.riskClassFor(tc.name);
         if (!riskClass && tc.name.startsWith("mcp:")) {
           const parts = tc.name.split(":");
           const perms = await store.listToolPermissions(parts[1]);

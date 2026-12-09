@@ -38,6 +38,8 @@ export const CREDENTIAL_KINDS = ["ai", "mcp_oauth", "mcp_key"];
  *  putAgent(a) / getAgent(id) / listAgents() / deleteAgent(id) (cascades agent memory)
  *  putAgentMemory(e) / getAgentMemory(id) / listAgentMemory({scope,ownerId,agentId})
  *  deleteAgentMemory(id) / clearAgentMemory(agentId)
+ *  putPluginInstall(rec) / getPluginInstall(id) / listPluginInstalls() / deletePluginInstall(id) (cascades plugin credentials)
+ *  putPluginRepo(r) / getPluginRepo(id) / listPluginRepos() / deletePluginRepo(id)
  *
  * Crypto adapter interface (async):
  *  encrypt(plaintextUtf8, keyVersion) -> { nonceB64, ciphertextB64 }

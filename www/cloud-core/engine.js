@@ -43,7 +43,7 @@ export function findStartNode(graph) {
   return starts[0] || triggers[0] || (graph.nodes || [])[0] || null;
 }
 
-export function createWorkflowEngine({ store, taskService, hashFn, now = () => new Date().toISOString(), nodeRegistry = null, financeHost = null, notifySenders = {}, pollTransportFactory = null, agentRuntime = null, agentSupervisor = null, mcpGateway = null }) {
+export function createWorkflowEngine({ store, taskService, hashFn, now = () => new Date().toISOString(), nodeRegistry = null, financeHost = null, notifySenders = {}, pollTransportFactory = null, agentRuntime = null, agentSupervisor = null, mcpGateway = null, pluginRegistry = null }) {
   if (!store || !taskService || typeof hashFn !== "function") throw new Error("engine requires store, taskService and hashFn");
   const workflows = createWorkflowService({ store, hashFn, now });
   const registry = nodeRegistry || createNodeRegistry();
@@ -315,12 +315,14 @@ export function createWorkflowEngine({ store, taskService, hashFn, now = () => n
     registerNodeHandler(type, fn) { registry.register(type, { handler: fn }); },
     registerProvider(type, provider) { registry.register(type, provider); },
     listNodeTypes() { return registry.list(); },
-    async createWorkflow(args) { assertKnownTypes(args.graph); return workflows.createWorkflow(args); },
-    async saveNewVersion(id, graph, opts) { assertKnownTypes(graph); return workflows.saveNewVersion(id, graph, opts); },
+    async rehydratePlugins() { if (pluginRegistry) await pluginRegistry.rehydrate(); },
+    async createWorkflow(args) { if (pluginRegistry) await pluginRegistry.rehydrate(); assertKnownTypes(args.graph); return workflows.createWorkflow(args); },
+    async saveNewVersion(id, graph, opts) { if (pluginRegistry) await pluginRegistry.rehydrate(); assertKnownTypes(graph); return workflows.saveNewVersion(id, graph, opts); },
     restoreVersion: (id, versionId, opts) => workflows.restoreVersion(id, versionId, opts),
     listVersions: (id) => workflows.listVersions(id),
 
     async createExecution({ workflowId, owner = "local", triggerInput = {}, triggerType = "manual" }) {
+      if (pluginRegistry) await pluginRegistry.rehydrate();
       const { version } = await workflows.getHeadVersion(workflowId);
       if (!(await workflows.verifyVersionHash(version))) throw new IntegrityError("head version hash mismatch");
       const graph = version.graph;

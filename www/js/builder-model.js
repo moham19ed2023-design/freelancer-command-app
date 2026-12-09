@@ -287,6 +287,7 @@
       tasks: [], approvals: [], audit: [], credentials: [], bridges: [],
       toolPermissions: [], discoveries: {}, schedules: [], usage: {},
       workflows: [], versions: [], executions: [], agents: [], agentMemory: [],
+      pluginInstalls: [], pluginRepos: [],
     };
   }
   function createLocalStore(storage, key = "fcw1") {
@@ -449,6 +450,31 @@
       },
       async clearAgentMemory(agentId) {
         const db = load(); db.agentMemory = (db.agentMemory || []).filter((m) => m.agentId !== agentId); save(db);
+      },
+      async putPluginInstall(r) {
+        const db = load(); db.pluginInstalls = db.pluginInstalls || [];
+        const i = db.pluginInstalls.findIndex((x) => x.id === r.id);
+        if (i >= 0) db.pluginInstalls[i] = clone(r); else db.pluginInstalls.push(clone(r));
+        save(db); return clone(r);
+      },
+      async getPluginInstall(id) { return clone(byId(load().pluginInstalls || [], id)); },
+      async listPluginInstalls() { return clone(load().pluginInstalls || []); },
+      async deletePluginInstall(id) {
+        const db = load();
+        db.pluginInstalls = (db.pluginInstalls || []).filter((x) => x.id !== id);
+        db.credentials = db.credentials.filter((c) => !(c.ownerKind === "plugin" && c.ownerId === id));
+        save(db);
+      },
+      async putPluginRepo(r) {
+        const db = load(); db.pluginRepos = db.pluginRepos || [];
+        const i = db.pluginRepos.findIndex((x) => x.id === r.id);
+        if (i >= 0) db.pluginRepos[i] = clone(r); else db.pluginRepos.push(clone(r));
+        save(db); return clone(r);
+      },
+      async getPluginRepo(id) { return clone(byId(load().pluginRepos || [], id)); },
+      async listPluginRepos() { return clone(load().pluginRepos || []); },
+      async deletePluginRepo(id) {
+        const db = load(); db.pluginRepos = (db.pluginRepos || []).filter((x) => x.id !== id); save(db);
       },
     };
     return store;

@@ -88,6 +88,30 @@ export function createMcpGateway({ store, vault = null, policy, transportFactory
       return discovery;
     },
 
+    // Discovery cache with TTL (Phase 7 close-out of the Phase-6
+    // limitation). Default max age 15 min; maxAgeMs<=0 always refetches.
+    async getDiscoveryCached(bridgeId, { maxAgeMs = 15 * 60 * 1000 } = {}) {
+      const cached = await store.getDiscovery(bridgeId);
+      if (cached && maxAgeMs > 0) {
+        const age = Date.parse(now()) - Date.parse(cached.fetchedAt || "");
+        if (Number.isFinite(age) && age >= 0 && age < maxAgeMs) return { discovery: cached, stale: false };
+      }
+      const discovery = await gateway.discover(bridgeId);
+      return { discovery, stale: false };
+    },
+    async refreshDiscoveryIfStale(bridgeId, { maxAgeMs = 15 * 60 * 1000 } = {}) {
+      const cached = await store.getDiscovery(bridgeId);
+      if (!cached) return { refreshed: false, reason: "no_cache" };
+      const age = Date.parse(now()) - Date.parse(cached.fetchedAt || "");
+      if (Number.isFinite(age) && age >= 0 && age < maxAgeMs) return { refreshed: false, reason: "fresh", ageMs: age };
+      try {
+        await gateway.discover(bridgeId);
+        return { refreshed: true };
+      } catch (e) {
+        return { refreshed: false, reason: "discover_failed", error: String((e && e.message) || e) };
+      }
+    },
+
     async setToolEnabled(bridgeId, toolName, enabled, riskClass = null) {
       const perms = await store.listToolPermissions(bridgeId);
       const cur = perms.find((p) => p.toolName === toolName);

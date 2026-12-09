@@ -50,6 +50,7 @@ export function isPortAllowed(provider, port) {
 export function createNodeRegistry() {
   const providers = new Map();
   const registry = {
+    unregister(type) { providers.delete(type); },
     register(type, provider) {
       if (!type || !provider || typeof provider.handler !== "function") {
         throw new Error("node provider registration requires type + handler");
