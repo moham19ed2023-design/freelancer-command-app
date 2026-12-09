@@ -1,16 +1,19 @@
-// Cloudflare Worker entry (Phase-0 skeleton).
-// Handlers: fetch (/health), queue (run claimed ping tasks), scheduled
-// (materialize due schedules + lease reaping happens inside claimNext).
-// Real D1/Queue bindings come from env in a deployed account; locally
-// (tests) env.MEMORY_STORE can inject the in-memory adapter.
+// Cloudflare Worker runtime (Phase 4): the SAME workflow engine and
+// task service as local Phase 1–3, bound to D1 + Queues + Cron in the
+// user's own account. Single-tenant per deployment: every route except
+// /health requires the installation bearer token (only its SHA-256
+// hash is stored, in env.INSTALL_TOKEN_HASH).
 import { InMemoryStore } from "../../core/store-memory.js";
 import { createVault } from "../../core/vault.js";
-import { createTaskService } from "../../core/tasks.js";
+import { createTaskService, appendAudit } from "../../core/tasks.js";
 import { createPolicy } from "../../core/policy.js";
 import { createMcpGateway } from "../../core/mcp-gateway.js";
+import { createWorkflowEngine } from "../../core/engine.js";
+import { validateWorkflow, IntegrityError } from "../../core/workflows.js";
+import { stableStringify } from "../../core/util.js";
 import { D1Store } from "./d1-store.js";
 
-export const WORKER_VERSION = "phase0-skeleton";
+export const WORKER_VERSION = "phase4-cloudflare-v1";
 
 function b64ToBytes(b64) {
   const bin = atob(b64);
@@ -18,10 +21,16 @@ function b64ToBytes(b64) {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
-
 async function sha256Hex(text) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+function secureCompare(a, b) {
+  const sa = String(a || ""), sb = String(b || "");
+  let diff = sa.length ^ sb.length;
+  const len = Math.max(sa.length, sb.length);
+  for (let i = 0; i < len; i++) diff |= (sa.charCodeAt(i) || 0) ^ (sb.charCodeAt(i) || 0);
+  return diff === 0;
 }
 
 export function createWebCryptoAdapter(masterKeyB64) {
@@ -54,51 +63,219 @@ export function createCore(env = {}) {
   const vault = env.MASTER_KEY_B64 ? createVault({ store, cryptoAdapter: createWebCryptoAdapter(env.MASTER_KEY_B64) }) : null;
   const policy = createPolicy({ hashFn: sha256Hex });
   const tasks = createTaskService({ store });
+  const engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex });
   const gateway = createMcpGateway({
     store, vault, policy,
-    transportFactory: () => { throw new Error("MCP transport is wired in Phase 3 (not in the Phase-0 skeleton)"); },
+    transportFactory: () => { throw new Error("mcp transport is wired in the MCP runtime phase"); },
     resolver: async () => [{ address: "93.184.216.34", ttl: 300 }],
   });
-  return { store, vault, policy, tasks, gateway };
+  return { store, vault, policy, tasks, engine, gateway };
 }
 
-const TASK_HANDLERS = {
-  ping: async () => ({ pong: true }),
-};
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+}
+async function authorized(request, env) {
+  if (!env.INSTALL_TOKEN_HASH) return false; // fail closed
+  const header = request.headers.get("authorization") || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  if (!token) return false;
+  return secureCompare(await sha256Hex(token), String(env.INSTALL_TOKEN_HASH).toLowerCase());
+}
+async function readBody(request) {
+  try { return await request.json(); } catch { return {}; }
+}
+function errorResponse(e) {
+  if (e && e.name === "NotFoundError") return json({ error: "not_found", message: e.message }, 404);
+  if (e && e.name === "ValidationError") return json({ error: "validation_failed", errors: e.errors || [] }, 400);
+  if (e && e.name === "IntegrityError") return json({ error: "integrity_error", message: e.message }, 400);
+  return json({ error: "internal", message: String((e && e.message) || e) }, 500);
+}
 
-async function runClaimed(core, workerId) {
-  const claimed = await core.tasks.claimNext({ workerId, leaseSeconds: 30 });
-  if (!claimed) return null;
-  const { task, claimedVersion } = claimed;
-  const handler = TASK_HANDLERS[task.type];
-  try {
-    if (!handler) throw new Error("unknown task type: " + task.type);
-    const result = await handler(task.payload || {});
-    await core.tasks.complete(task.id, claimedVersion, result);
-    return { taskId: task.id, status: "succeeded" };
-  } catch (e) {
-    await core.tasks.fail(task.id, claimedVersion, e);
-    return { taskId: task.id, status: "failed" };
+async function runExecutionMessage(core, env, executionId) {
+  const auth = await core.engine.claimExecution(executionId, { workerId: "cf-queue", leaseSeconds: 30 });
+  if (!auth) return null;
+  const current = await core.engine.runClaimed(auth, { maxSteps: 100 });
+  if (current.status === "running" && env.TASK_QUEUE) {
+    await env.TASK_QUEUE.send({ executionId: current.id });
   }
+  return current;
+}
+
+async function handleSyncImport(core, body) {
+  const entries = Array.isArray(body.workflows) ? body.workflows : [];
+  let importedWorkflows = 0, importedVersions = 0, skippedWorkflows = 0, skippedVersions = 0;
+  for (const entry of entries) {
+    const wf = entry.workflow;
+    const versions = entry.versions || [];
+    if (!wf || !wf.id) continue;
+    for (const v of versions) {
+      const res = validateWorkflow(v.graph);
+      if (!res.ok) return json({ error: "validation_failed", errors: res.errors, versionId: v.id }, 400);
+      if ((await sha256Hex(stableStringify(v.graph))) !== v.hash) {
+        return json({ error: "integrity_error", versionId: v.id }, 400);
+      }
+    }
+    const existing = await core.store.getWorkflow(wf.id);
+    if (!existing) {
+      await core.store.putWorkflow(wf);
+      importedWorkflows++;
+    } else {
+      skippedWorkflows++;
+      if (wf.headVersionId) await core.store.putWorkflow({ ...existing, headVersionId: wf.headVersionId, updatedAt: wf.updatedAt || existing.updatedAt });
+    }
+    for (const v of versions) {
+      const present = await core.store.getWorkflowVersion(wf.id, v.id);
+      if (present) { skippedVersions++; continue; }
+      await core.store.putWorkflowVersion({ ...v, workflowId: wf.id });
+      importedVersions++;
+    }
+  }
+  return json({ imported: { workflows: importedWorkflows, versions: importedVersions }, skipped: { workflows: skippedWorkflows, versions: skippedVersions } });
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === "/health") {
-      return Response.json({ ok: true, adapter: "cloudflare", version: WORKER_VERSION });
+    const seg = url.pathname.split("/").filter(Boolean);
+    if (seg.length === 1 && seg[0] === "health") {
+      return json({ ok: true, adapter: "cloudflare", version: WORKER_VERSION });
     }
-    return Response.json({ error: "not_found" }, { status: 404 });
+    if (!(await authorized(request, env))) return json({ error: "unauthorized" }, 401);
+    const core = createCore(env);
+    try {
+      if (request.method === "POST" && seg[0] === "workflows" && seg.length === 1) {
+        const body = await readBody(request);
+        const res = await core.engine.createWorkflow({ graph: body.graph, author: "user" });
+        return json(res, 201);
+      }
+      if (request.method === "GET" && seg[0] === "workflows" && seg.length === 1) {
+        return json({ workflows: await core.store.listWorkflows() });
+      }
+      if (seg[0] === "workflows" && seg[1]) {
+        const workflowId = seg[1];
+        if (request.method === "GET" && seg.length === 2) {
+          const head = await core.engine.workflows.getHeadVersion(workflowId);
+          return json(head);
+        }
+        if (request.method === "POST" && seg[2] === "versions") {
+          const body = await readBody(request);
+          return json(await core.engine.saveNewVersion(workflowId, body.graph, { author: "user", label: body.label || null }), 201);
+        }
+        if (request.method === "GET" && seg[2] === "versions") {
+          return json({ versions: await core.engine.listVersions(workflowId) });
+        }
+        if (request.method === "POST" && seg[2] === "restore") {
+          const body = await readBody(request);
+          return json(await core.engine.restoreVersion(workflowId, body.versionId, { author: "user" }));
+        }
+        if (request.method === "POST" && seg[2] === "executions") {
+          const body = await readBody(request);
+          const exec = await core.engine.createExecution({
+            workflowId, owner: "cloud",
+            triggerInput: body.triggerInput || {},
+            triggerType: body.triggerType || "api",
+          });
+          if (env.TASK_QUEUE) await env.TASK_QUEUE.send({ executionId: exec.id });
+          return json(exec, 202);
+        }
+        if (request.method === "GET" && seg[2] === "executions") {
+          return json({ executions: await core.store.listExecutions({ workflowId, limit: 100 }) });
+        }
+      }
+      if (seg[0] === "executions" && seg[1]) {
+        const executionId = seg[1];
+        if (request.method === "GET" && seg.length === 2) {
+          return json(await core.engine.getExecution(executionId));
+        }
+        if (request.method === "POST" && seg[2] === "cancel") {
+          return json(await core.engine.cancelExecution(executionId));
+        }
+        if (request.method === "POST" && seg[2] === "resume") {
+          const resumed = await core.engine.resumeExecution(executionId);
+          if (resumed.status === "queued" && env.TASK_QUEUE) await env.TASK_QUEUE.send({ executionId: resumed.id });
+          return json(resumed);
+        }
+      }
+      if (request.method === "POST" && seg[0] === "approvals" && seg[1] && seg[2] === "decide") {
+        const body = await readBody(request);
+        return json(await core.engine.decideApproval(seg[1], body.decision === "rejected" ? "rejected" : "approved"));
+      }
+      if (request.method === "POST" && seg[0] === "tasks" && seg.length === 1) {
+        const body = await readBody(request);
+        const res = await core.tasks.enqueue({
+          userId: "local", type: body.type || "ping", payload: body.payload || {},
+          idempotencyKey: body.idempotencyKey, scheduledAt: body.scheduledAt || null,
+          maxAttempts: body.maxAttempts || 3,
+        });
+        return json(res, res.created ? 201 : 200);
+      }
+      if (request.method === "GET" && seg[0] === "tasks" && seg[1]) {
+        const task = await core.store.getTask(seg[1]);
+        if (!task) return json({ error: "not_found" }, 404);
+        return json(task);
+      }
+      if (request.method === "POST" && seg[0] === "sync" && seg[1] === "import") {
+        return handleSyncImport(core, await readBody(request));
+      }
+      if (request.method === "GET" && seg[0] === "sync" && seg[1] === "export") {
+        const workflows = await core.store.listWorkflows();
+        const versionsByWorkflow = {};
+        for (const wf of workflows) versionsByWorkflow[wf.id] = await core.store.listWorkflowVersions(wf.id);
+        const executions = await core.store.listExecutions({ limit: 500 });
+        return json({ workflows, versionsByWorkflow, executions });
+      }
+      return json({ error: "not_found" }, 404);
+    } catch (e) {
+      return errorResponse(e);
+    }
   },
+
   async queue(batch, env) {
     const core = createCore(env);
-    for (const _msg of batch.messages || []) {
-      await runClaimed(core, "cf-queue");
+    for (const msg of batch.messages || []) {
+      try {
+        const body = msg.body || {};
+        if (body.executionId) {
+          await runExecutionMessage(core, env, body.executionId);
+        } else {
+          const claim = await core.tasks.claimNext({ workerId: "cf-queue", leaseSeconds: 30 });
+          if (claim) {
+            if (claim.task.type === "ping") {
+              await core.tasks.complete(claim.task.id, claim.claimedVersion, { pong: true });
+            } else {
+              await core.tasks.fail(claim.task.id, claim.claimedVersion, new Error("unknown task type: " + claim.task.type));
+            }
+          }
+        }
+      } catch (e) {
+        // Per-message failure must not poison the batch; the task lease
+        // expiry + redelivery is the recovery path.
+        try { await appendAudit(core.store, { actor: "system", action: "queue.message_failed", detail: { error: String((e && e.message) || e) } }); } catch { /* ignore */ }
+      }
+      if (msg && typeof msg.ack === "function") { try { msg.ack(); } catch { /* ignore */ } }
     }
   },
+
   async scheduled(_event, env) {
     const core = createCore(env);
-    await core.tasks.materializeSchedules();
-    await runClaimed(core, "cf-cron");
+    const made = await core.tasks.materializeSchedules();
+    for (const task of made) {
+      try {
+        if (task.type === "workflow.execute" && task.payload && task.payload.workflowId) {
+          const exec = await core.engine.createExecution({
+            workflowId: task.payload.workflowId, owner: "cloud",
+            triggerInput: task.payload.triggerInput || {}, triggerType: "schedule",
+          });
+          if (env.TASK_QUEUE) await env.TASK_QUEUE.send({ executionId: exec.id });
+          const claim = await core.tasks.claimTask(task.id, { workerId: "cf-cron", leaseSeconds: 30 });
+          if (claim) await core.tasks.complete(task.id, claim.claimedVersion, { dispatched: exec.id });
+        } else if (env.TASK_QUEUE) {
+          await env.TASK_QUEUE.send({ taskId: task.id });
+        }
+      } catch (e) {
+        try { await appendAudit(core.store, { actor: "system", action: "schedule.dispatch_failed", taskId: task.id, detail: { error: String((e && e.message) || e) } }); } catch { /* ignore */ }
+      }
+    }
   },
 };
