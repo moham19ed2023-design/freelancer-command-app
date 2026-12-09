@@ -142,8 +142,9 @@ assets and release gating — rejected as not actually Play-ready.
   in the task test].
 - `save()` swallows quota errors silently (`state.js:275`); user can lose
   work believing it saved. Needs a surfaced error path.
-- Settings language select does not mark current language `selected`
-  (`ui.js:135` hard-codes Arabic selected).
+- CORRECTION (verified during Task 3): settings language select already
+  marks the current language `selected` (`ui.js:135`); the initial study
+  misread it. A regression test now pins the behaviour.
 - Payment form cannot edit an existing payment (create-only path).
 
 ## Review focus (failure modes tests must pin)

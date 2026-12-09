@@ -344,4 +344,47 @@ test("print bridge prefers native printHtml and falls back to iframe print", () 
   assert.strictEqual(fallbackCalls, 1);
 });
 
+/* ---- Task 3 correctness regressions (Play-readiness plan) ---- */
+test("derivedStatus: deleting sole payment un-pays invoice (stored paid flag ignored)", () => {
+  const doc = sampleDoc(); doc.status = "paid"; doc.totalMinor = 34200;
+  assert.strictEqual(D.derivedStatus(doc, [], "2026-01-05"), "sent");
+  assert.strictEqual(D.derivedStatus(doc, [], "2026-01-15"), "overdue");
+  const full = [{ documentId: doc.id, amountMinor: 34200, currency: "USD" }];
+  assert.strictEqual(D.derivedStatus(doc, full, "2026-01-15"), "paid");
+});
+
+test("money exponent OMR/LYD/TND are 3-decimal currencies", () => {
+  assert.strictEqual(D.exponent("OMR"), 3);
+  assert.strictEqual(D.exponent("LYD"), 3);
+  assert.strictEqual(D.exponent("TND"), 3);
+  assert.strictEqual(D.toMinor("1.234", "OMR"), 1234);
+  assert.strictEqual(D.toMinor("1.234", "TND"), 1234);
+});
+
+test("save surfaces storage failure instead of silently losing work", () => {
+  const throwing = { getItem: () => null, setItem: () => { throw new Error("quota"); }, removeItem: () => {} };
+  assert.throws(() => S.save(S.def(), throwing), /quota|storage/i);
+});
+
+test("settings language select marks current language selected", () => {
+  const st = S.def(); st.settings.lang = "en"; st.settings.baseCurrency = "EGP";
+  const html = UI.settingsHtml(st);
+  assert.ok(html.includes('<option value="en" selected>'), "en option selected");
+  assert.ok(!html.includes('<option value="ar" selected>'), "ar option not selected");
+  const stAr = S.def(); stAr.settings.baseCurrency = "EGP";
+  assert.ok(UI.settingsHtml(stAr).includes('<option value="ar" selected>'), "ar option selected by default");
+});
+
+test("v1 saved-state fixture loads through storage preserving snapshots", () => {
+  const st = S.def(); st.settings.baseCurrency = "EGP";
+  st.clients = [{ id: "b".repeat(24), name: "Sara", contactName: "", email: "", phone: "", notes: "", status: "active", createdAt: "", updatedAt: "" }];
+  st.payments = [{ id: "e".repeat(24), date: "2026-12-01", clientId: null, projectId: null, documentId: null, amountMinor: 10000, currency: "USD", fxRateToBase: "50", baseCurrency: "EGP", convertedCurrency: "EGP", convertedMinor: 500000, source: "", note: "", createdAt: "" }];
+  const mem = new Map([[S.KEY, JSON.stringify(st)]]);
+  const storage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  const loaded = S.load(storage);
+  assert.strictEqual(loaded.sv, 1);
+  assert.strictEqual(loaded.clients.length, 1);
+  assert.strictEqual(loaded.payments[0].convertedMinor, 500000);
+});
+
 console.log("\n" + passed + " tests passed");

@@ -236,7 +236,10 @@
   /* ---------- DOM wiring ---------- */
   var state = S().load();
 
-  function persist() { state = S().save(state); }
+  function persist() {
+    try { state = S().save(state); }
+    catch (e) { try { console.error("save failed", e); } catch (e2) { /* ignore */ } showToast(tr("saveFailed")); }
+  }
   function langNow() { return UI().lang(state); }
   function tr(key) { return UI().t(state, key); }
   function findById(list, id) { return (list || []).find(function (x) { return x.id === id; }); }

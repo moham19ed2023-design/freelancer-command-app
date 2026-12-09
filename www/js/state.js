@@ -272,7 +272,7 @@
     var store = storage || defaultStorage();
     var clean = norm(state);
     if (store) {
-      try { store.setItem(KEY, JSON.stringify(clean)); } catch (e) { /* quota/unavailable: caller still holds state */ }
+      store.setItem(KEY, JSON.stringify(clean)); // quota/unavailable must surface, never silently lose work
     }
     return clean;
   }
