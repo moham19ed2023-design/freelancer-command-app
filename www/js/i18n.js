@@ -1,7 +1,7 @@
 /* Freelancer Command i18n: Arabic default + complete English. Identical keys. No network. */
 var T = {
   ar: {
-    appName: "مدير أعمال المستقل", tagline: "عملاؤك وفواتيرك ودخلك في مكان واحد",
+    appName: "دفتر المستقل", tagline: "عملاؤك وفواتيرك ودخلك في مكان واحد",
     dashboard: "الرئيسية", clients: "العملاء", client: "عميل", projects: "المشاريع", project: "مشروع",
     documents: "المستندات", document: "مستند", income: "الدخل", payments: "المدفوعات", payment: "دفعة",
     settings: "الإعدادات", setup: "الإعداد الأول",
@@ -35,7 +35,10 @@ var T = {
     required: "هذا الحقل مطلوب", invalidAmount: "مبلغ غير صالح", rateRequired: "سعر الصرف مطلوب عند اختلاف العملة",
     saved: "تم الحفظ", imported: "تمت الاستعادة", exported: "تم التصدير", importFailed: "فشل الاستيراد: ملف غير صالح",
     saveFailed: "فشل الحفظ: التخزين ممتلئ أو غير متاح. بياناتك في الذاكرة فقط الآن — صدّر نسخة JSON فوراً.",
-    freeLimitTitle: "وصلت إلى حدّ الخطة المجانية", freeLimitText: "الخطة المجانية تسمح بـ ٣ عملاء نشطين. الفتح (شراء مرة واحدة أو خطة سنوية) قيد التجهيز ولم يُفعَّل بعد.",
+    freeLimitTitle: "وصلت إلى حدّ الخطة المجانية", freeLimitText: "الخطة المجانية تسمح بـ ٣ عملاء نشطين. يمكنك الفتح الكامل بشراء مرة واحدة مدى الحياة عبر Google Play — دون أي اشتراك.",
+    buyLifetime: "فتح مدى الحياة (شراء مرة واحدة)", restorePurchases: "استعادة الشراء",
+    purchaseSuccess: "تم الفتح بنجاح — شكراً لك!", purchaseFailed: "لم تكتمل عملية الشراء. حاول مرة أخرى.",
+    noPurchaseFound: "لا يوجد شراء سابق مرتبط بحسابك.", billingUnavailable: "الفوترة غير متاحة في هذا الإصدار.",
     planStatus: "حالة الفتح", locked: "مقفل (مجاني: ٣ عملاء)", unlocked: "مفتوح",
     manualRates: "أسعار صرف يدوية تقديرية", addRate: "حفظ السعر", rateDate: "تاريخ السعر",
     setupTitle: "أهلاً بك", setupText: "عرّف نفسك والعملة الأساسية التي ستظهر بها إجماليات دخلك.", continueSetup: "متابعة",
@@ -46,7 +49,7 @@ var T = {
     amountInDocCurrency: "يجب أن تساوي عملة الدفعة عملة المستند عند الربط به."
   },
   en: {
-    appName: "Freelancer Command", tagline: "Clients, invoices and income in one place",
+    appName: "Freelancer Ledger", tagline: "Clients, invoices and income in one place",
     dashboard: "Dashboard", clients: "Clients", client: "Client", projects: "Projects", project: "Project",
     documents: "Documents", document: "Document", income: "Income", payments: "Payments", payment: "Payment",
     settings: "Settings", setup: "First setup",
@@ -80,7 +83,10 @@ var T = {
     required: "This field is required", invalidAmount: "Invalid amount", rateRequired: "Exchange rate required when currency differs",
     saved: "Saved", imported: "Restored", exported: "Exported", importFailed: "Import failed: invalid file",
     saveFailed: "Save failed: storage full or unavailable. Your data is memory-only now — export a JSON backup immediately.",
-    freeLimitTitle: "Free plan limit reached", freeLimitText: "The free plan allows 3 active clients. Unlocking (one-time or annual) is being prepared and is not active yet.",
+    freeLimitTitle: "Free plan limit reached", freeLimitText: "The free plan allows 3 active clients. Unlock everything with a one-time lifetime purchase via Google Play — no subscription.",
+    buyLifetime: "Unlock lifetime (one-time purchase)", restorePurchases: "Restore purchase",
+    purchaseSuccess: "Unlocked successfully — thank you!", purchaseFailed: "Purchase did not complete. Please try again.",
+    noPurchaseFound: "No previous purchase found for your account.", billingUnavailable: "Billing is unavailable in this build.",
     planStatus: "Unlock status", locked: "Locked (free: 3 clients)", unlocked: "Unlocked",
     manualRates: "Estimated manual exchange rates", addRate: "Save rate", rateDate: "Rate date",
     setupTitle: "Welcome", setupText: "Introduce yourself and pick the base currency your income totals will use.", continueSetup: "Continue",

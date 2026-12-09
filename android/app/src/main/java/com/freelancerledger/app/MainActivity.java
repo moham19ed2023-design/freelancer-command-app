@@ -1,4 +1,4 @@
-package com.freelancercommand.app;
+package com.freelancerledger.app;
 
 import android.os.Bundle;
 
@@ -8,6 +8,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NativeFilesPlugin.class);
+        registerPlugin(NativeBillingPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

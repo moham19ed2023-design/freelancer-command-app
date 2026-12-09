@@ -141,7 +141,11 @@
       "<button class=\"btn primary\" type=\"submit\">" + esc(t(state, "save")) + "</button></form></section>" +
       "<section class=\"card\"><h2>" + esc(t(state, "planStatus")) + "</h2>" +
       "<p>" + esc(unlocked ? t(state, "unlocked") : t(state, "locked")) + "</p>" +
-      "<p class=\"muted\">" + esc(t(state, "freeLimitText")) + "</p></section>" +
+      "<p class=\"muted\">" + esc(t(state, "freeLimitText")) + "</p>" +
+      (unlocked ? "" : "<div class=\"btn-col\">" +
+        "<button type=\"button\" class=\"btn primary\" data-action=\"buy-lifetime\">" + esc(t(state, "buyLifetime")) + "</button>" +
+        "<button type=\"button\" class=\"btn\" data-action=\"restore-purchases\">" + esc(t(state, "restorePurchases")) + "</button></div>") +
+      "</section>" +
       "<section class=\"card\"><h2>" + esc(t(state, "manualRates")) + "</h2>" + rates +
       "<form id=\"form-rate\" class=\"form inline-form\">" +
       "<select name=\"currency\" aria-label=\"" + esc(t(state, "currency")) + "\">" + currencyOptions("USD") + "</select>" +
@@ -162,7 +166,10 @@
 
   function paywallHtml(state) {
     return "<div class=\"card hero\"><h2>" + esc(t(state, "freeLimitTitle")) + "</h2><p>" + esc(t(state, "freeLimitText")) + "</p>" +
-      "<a class=\"btn\" href=\"#/settings\">" + esc(t(state, "planStatus")) + "</a></div>";
+      "<div class=\"btn-col\">" +
+      "<button type=\"button\" class=\"btn primary\" data-action=\"buy-lifetime\">" + esc(t(state, "buyLifetime")) + "</button>" +
+      "<button type=\"button\" class=\"btn\" data-action=\"restore-purchases\">" + esc(t(state, "restorePurchases")) + "</button>" +
+      "<a class=\"btn\" href=\"#/settings\">" + esc(t(state, "planStatus")) + "</a></div></div>";
   }
 
   /* ---------- Clients ---------- */

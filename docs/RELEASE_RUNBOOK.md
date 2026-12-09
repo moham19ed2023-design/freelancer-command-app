@@ -54,6 +54,32 @@ the release build compiles.
 5. Rollback = halt rollout + upload new build with higher `VERSION_CODE`.
    Never re-upload the same versionCode.
 
+## Billing setup (one-time lifetime unlock)
+
+Model decided 2026-12-09: **one-time lifetime purchase, no subscriptions.**
+Product id: `com.freelancerledger.lifetime` (type: in-app product).
+
+One-time Play Console steps (require the developer account — cannot be
+automated from this repo):
+
+1. Monetize → In-app products → create product `com.freelancerledger.lifetime`,
+   set the price, activate it. (The Play purchase sheet shows the
+   localized price; the app never hard-codes a price.)
+2. Copy the app licensing public key (Monetize → setup) into
+   `PLAY_PUBLIC_KEY_B64` in
+   `android/app/src/main/java/com/freelancerledger/app/NativeBillingPlugin.java`
+   and commit. This key is public — safe in git. Until it is pasted,
+   signature verification accepts the BillingClient result (see plugin
+   comment) — do not ship the paid release with it empty.
+3. Add your test accounts as license testers, install a CI/internal build,
+   and complete one real test purchase + restore on a second install.
+
+In-app behavior: free plan = 3 active clients; the paywall offers the
+lifetime purchase and Restore. A successful purchase (acknowledged within
+the flow) unlocks locally as `{plan:"lifetime"}`; Restore re-checks
+Google Play on launch and from Settings. No payment details ever reach
+this app or any server (there is no server).
+
 ## Local checks that must be green before tagging
 
 ```bash

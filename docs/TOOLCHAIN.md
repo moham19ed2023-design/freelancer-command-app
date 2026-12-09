@@ -25,6 +25,10 @@ Consequences recorded as rulings in the SDD ledger:
   `MainActivity.java` (NativeFiles plugin registration),
   `NativeFilesPlugin.java`, Arabic `strings.xml`, versionCode 2 /
   versionName 1.0.1 (single-source versioning arrives in Task 2).
+- Final identity (2026-12-09): «دفتر المستقل / Freelancer Ledger»,
+  package `com.freelancerledger.app`. The package change resets versioning
+  to VERSION_CODE=1 / VERSION_NAME=1.0.0 because Play treats a new package
+  as a new app; pre-rename builds (1.0.1) were never published to Play.
 - CI must prove `assembleDebug` on this branch before merge; a signed
   `bundleRelease` AAB (Task 2) must additionally be inspected for
   targetSdk, signing, and 16 KB page-size/native-lib compliance before

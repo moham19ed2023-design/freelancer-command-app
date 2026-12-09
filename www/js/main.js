@@ -286,6 +286,12 @@
     } catch (e) { return null; }
   }
 
+  function getNativeBilling() {
+    try {
+      return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeBilling) || null;
+    } catch (e) { return null; }
+  }
+
   function showToast(msg) {
     var old = document.getElementById("fc-toast");
     if (old) old.remove();
@@ -580,6 +586,25 @@
       delete state.settings.fxRatesManual[el.getAttribute("data-cur")];
       persist(); render(); return;
     }
+    if (action === "buy-lifetime" || action === "restore-purchases") {
+      var method = action === "buy-lifetime" ? "purchase" : "restorePurchases";
+      var started = globalThis.FCBilling.billingViaBridge(getNativeBilling(), method, {}, function () {
+        showToast(tr("billingUnavailable"));
+      });
+      if (started.method === "fallback") return;
+      started.promise.then(function (res) {
+        var applied = globalThis.FCBilling.applyPurchaseResult(state, res);
+        if (applied.ok) {
+          state.entitlement = applied.entitlement;
+          persist();
+          showToast(tr("purchaseSuccess"));
+          render();
+        } else {
+          showToast(tr(action === "buy-lifetime" ? "purchaseFailed" : "noPurchaseFound"));
+        }
+      }).catch(function () { showToast(tr("purchaseFailed")); });
+      return;
+    }
     if (action === "export-json") {
       var stamp = S().todayISO().replace(/-/g, "");
       downloadText("freelancer-backup-" + stamp + ".json", globalThis.FCBackup.makeBackup(state), "application/json;charset=utf-8");
@@ -625,4 +650,18 @@
 
   window.addEventListener("hashchange", render);
   render();
+
+  // Silent restore: a reinstall/reinstall-on-new-phone user who already
+  // bought lifetime gets unlocked without visiting Settings. Failures are
+  // ignored (offline, no Play) - the locally stored entitlement governs.
+  if (getNativeBilling()) {
+    globalThis.FCBilling.billingViaBridge(getNativeBilling(), "restorePurchases", {}, null).promise.then(function (res) {
+      var applied = globalThis.FCBilling.applyPurchaseResult(state, res);
+      if (applied.ok && !(state.entitlement && state.entitlement.unlocked)) {
+        state.entitlement = applied.entitlement;
+        persist();
+        render();
+      }
+    }).catch(function () { /* keep local entitlement */ });
+  }
 })();

@@ -1,6 +1,6 @@
 {
-  "appId": "com.freelancercommand.app",
-  "appName": "مدير أعمال المستقل",
+  "appId": "com.freelancerledger.app",
+  "appName": "دفتر المستقل",
   "webDir": "www",
   "android": { "minWebViewVersion": 60 }
 }

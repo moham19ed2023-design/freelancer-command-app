@@ -7,7 +7,8 @@
 
 # Local Capacitor plugin registered manually in MainActivity.
 # Keep its name/members: Capacitor resolves plugins reflectively.
--keep class com.freelancercommand.app.NativeFilesPlugin { *; }
+-keep class com.freelancerledger.app.NativeFilesPlugin { *; }
+-keep class com.freelancerledger.app.NativeBillingPlugin { *; }
 
 # If your project uses WebView with JS, uncomment the following
 # and specify the fully qualified class name to the JavaScript interface

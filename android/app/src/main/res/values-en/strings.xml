@@ -1,0 +1,5 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Freelancer Ledger</string>
+    <string name="title_activity_main">Freelancer Ledger</string>
+</resources>

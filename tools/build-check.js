@@ -15,7 +15,7 @@ function need(rel) {
 }
 [
   "package.json", "capacitor.config.json", "www/index.html", "www/css/app.css",
-  "www/js/i18n.js", "www/js/domain.js", "www/js/state.js", "www/js/backup.js",
+  "www/js/i18n.js", "www/js/domain.js", "www/js/state.js", "www/js/billing.js", "www/js/backup.js",
   "www/js/pdf.js", "www/js/ui.js", "www/js/main.js",
 ].forEach(need);
 
@@ -89,6 +89,27 @@ const heroMuted = cssHex(/\.card\.hero \.muted\{color:(#[0-9a-fA-F]{6})/, "hero 
 const heroEnd = cssHex(/\.card\.hero\{[^}]*linear-gradient\(135deg,#[0-9a-fA-F]{6},(#[0-9a-fA-F]{6})/, "hero gradient end");
 if (contrast(warnHex, pillBg) < 4.5) { console.error("warn on pill-draft below 4.5:1"); failed = true; }
 if (contrast(heroMuted, heroEnd) < 4.5) { console.error("hero muted on hero gradient end below 4.5:1"); failed = true; }
+
+/* Final identity (Task 7, decided 2026-12-09): name/package are permanent after first Play upload. */
+const FINAL_APP_ID = "com.freelancerledger.app";
+const FINAL_NAME_AR = "دفتر المستقل";
+const FINAL_NAME_EN = "Freelancer Ledger";
+let capCfg = null;
+try { capCfg = JSON.parse(readRel("capacitor.config.json")); } catch (e) { /* reported below */ }
+if (!capCfg || capCfg.appId !== FINAL_APP_ID) { console.error("capacitor.config appId must be " + FINAL_APP_ID); failed = true; }
+if (!capCfg || capCfg.appName !== FINAL_NAME_AR) { console.error("capacitor.config appName must be " + FINAL_NAME_AR); failed = true; }
+const appGradle = readRel("android/app/build.gradle");
+if (!appGradle.includes('namespace = "' + FINAL_APP_ID + '"')) { console.error("android namespace must be " + FINAL_APP_ID); failed = true; }
+if (!appGradle.includes('applicationId "' + FINAL_APP_ID + '"')) { console.error("android applicationId must be " + FINAL_APP_ID); failed = true; }
+if (!readRel("android/app/src/main/res/values/strings.xml").includes("<string name=\"app_name\">" + FINAL_NAME_AR + "</string>")) { console.error("values/strings.xml app_name must be final Arabic name"); failed = true; }
+if (!readRel("android/app/src/main/res/values-en/strings.xml").includes(FINAL_NAME_EN)) { console.error("values-en/strings.xml must contain final English name"); failed = true; }
+const i18nRaw = readRel("www/js/i18n.js");
+if (!i18nRaw.includes('"' + FINAL_NAME_AR + '"') || !i18nRaw.includes('"' + FINAL_NAME_EN + '"')) { console.error("i18n appName must be final names ar/en"); failed = true; }
+if (!readRel("www/index.html").includes("<title>" + FINAL_NAME_AR + "</title>")) { console.error("www/index.html title must be final Arabic name"); failed = true; }
+if (!fs.existsSync(path.join(root, "android/app/src/main/java/com/freelancerledger/app/MainActivity.java"))) { console.error("MainActivity must live under com/freelancerledger/app"); failed = true; }
+if (fs.existsSync(path.join(root, "android/app/src/main/java/com/freelancercommand/app"))) { console.error("old package directory com/freelancercommand must be gone"); failed = true; }
+if (!/^VERSION_CODE=1\s*$/m.test(versionProps) || !/^VERSION_NAME=1\.0\.0\s*$/m.test(versionProps)) { console.error("version must reset to 1 / 1.0.0 for the new package identity"); failed = true; }
+if (!fs.existsSync(path.join(root, "www/js/billing.js"))) { console.error("missing: www/js/billing.js"); failed = true; }
 
 /* Device-transfer posture must be disclosed to users in PRIVACY.md (both locales). */
 const privacy = readRel("PRIVACY.md");

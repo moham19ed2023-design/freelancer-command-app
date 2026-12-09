@@ -5,7 +5,10 @@ against the release artifact before submitting; do not submit from memory.
 
 ## Data safety section (Play Console)
 
-- Does the app collect or share any user data? **No.**
+- Does the app collect or share any user data? **No.** Purchases are
+  processed entirely by Google Play; the app learns only owned/not-owned and
+  the product id — never payment details. No purchase token is stored by
+  the developer or sent to any server.
 - All data is handled locally on-device; nothing is transmitted, sold, or
   shared with third parties. No analytics, ads, or third-party SDKs.
 - Data processed on-devices only if the user exports it themselves
@@ -19,6 +22,9 @@ against the release artifact before submitting; do not submit from memory.
 ## Declarations
 
 - Ads: **No ads.**
+- In-app purchases: **Yes** — one-time lifetime unlock only
+  (`com.freelancerledger.lifetime`). No subscriptions. Declare this in the
+  Play Console pricing/products section at submission.
 - Target audience: adults / business users (freelancers). Not designed for children.
 - Content rating: complete the questionnaire in Console (expected:
   productivity/business app with no violent/sexual/gambling content;
@@ -29,6 +35,22 @@ against the release artifact before submitting; do not submit from memory.
   exact financial-features declaration wording in Console at submission
   time — do NOT assert a category here that the Console does not offer.
 - News / health / COVID sections: not applicable.
+
+## Final listing copy (Task 7 identity, decided 2026-12-09)
+
+- Title (ar): دفتر المستقل
+- Title (en): Freelancer Ledger
+- Short description (ar, ≤80 chars): عملاؤك ومشاريعك وفواتيرك ودخلك في مكان واحد — يعمل دون اتصال ودون حسابات.
+- Short description (en, ≤80 chars): Clients, projects, invoices and income in one place. Fully offline.
+- Full description draft (paste into Console, verify claims against the shipped build):
+
+> دفتر المستقل هو تطبيق يعمل دون اتصال كلياً للمستقلّين: إدارة العملاء والمشاريع، إصدار عروض الأسعار والفواتير، وتتبّع الدخل بعملات متعددة مع حفظ سعر الصرف المستخدم لكل دفعة. تصدير PDF ونسخ احتياطي JSON وتقارير CSV بمبادرتك، وكل بياناتك تبقى على جهازك — بلا حسابات وبلا إعلانات. الخطة المجانية تتيح ٣ عملاء نشطين، ويمكن فتح كل المزايا بشراء مرة واحدة مدى الحياة عبر Google Play (دون أي اشتراك).
+
+> Freelancer Ledger is a fully offline app for freelancers: manage clients and projects, issue quotes and invoices, and track multi-currency income with the exact exchange rate used for each payment. Export PDFs, JSON backups and CSV reports whenever you choose — your data stays on your device, with no accounts and no ads. The free plan allows 3 active clients; everything can be unlocked with a one-time lifetime purchase via Google Play (no subscription).
+
+- In-app purchases declaration: **Yes — one-time lifetime unlock**
+  (product `com.freelancerledger.lifetime`). No subscriptions, no ads.
+  Purchases are processed by Google Play; the app never sees payment details.
 
 ## Privacy policy URL
 

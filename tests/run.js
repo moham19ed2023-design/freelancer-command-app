@@ -15,6 +15,7 @@ function load(rel) {
 load("www/js/i18n.js");
 load("www/js/domain.js");
 load("www/js/state.js");
+load("www/js/billing.js");
 load("www/js/backup.js");
 load("www/js/pdf.js");
 load("www/js/ui.js");
@@ -25,13 +26,19 @@ const S = globalThis.FCState;
 const B = globalThis.FCBackup;
 const P = globalThis.FCPdf;
 const UI = globalThis.FCUI;
+const BILL = globalThis.FCBilling;
 assert.ok(D && S && B && P && UI, "core modules must register globals");
 
 let passed = 0;
+const pending = [];
 function test(name, fn) {
-  fn();
-  passed++;
-  console.log("ok - " + name);
+  const r = fn();
+  if (r && typeof r.then === "function") {
+    pending.push(r.then(() => { passed++; console.log("ok - " + name); }));
+  } else {
+    passed++;
+    console.log("ok - " + name);
+  }
 }
 
 /* ---- i18n parity ---- */
@@ -438,7 +445,7 @@ test("documentsCsv reports derived status when payments are supplied", () => {
 });
 
 /* ---- Critical fix: save failure must not be defeated by render() reload ---- */
-function makeDomSandbox(store) {
+function makeDomSandbox(store, capacitorPlugins) {
   const registry = new Map();
   const handlers = {};
   const captured = { blobText: "" };
@@ -472,13 +479,14 @@ function makeDomSandbox(store) {
     URL: { createObjectURL: (b) => { captured.blobText = b.parts.join(""); return "blob:fake"; }, revokeObjectURL: () => {} },
     FormData: class { constructor(form) { this._f = form; } forEach(cb) { Object.entries(this._f._data || {}).forEach(([k, v]) => cb(v, k)); } },
     document: doc, location: { hash: "#/" }, localStorage: store,
+    Capacitor: { Plugins: capacitorPlugins || {} },
     confirm: () => true, alert: () => {},
   };
   sandbox.window = sandbox; sandbox.globalThis = sandbox; sandbox.self = sandbox;
   sandbox.addEventListener = (t, f) => { (handlers[t] = handlers[t] || []).push(f); };
   sandbox.scrollTo = () => {};
   const ctx = vm.createContext(sandbox);
-  ["www/js/i18n.js", "www/js/domain.js", "www/js/state.js", "www/js/backup.js", "www/js/pdf.js", "www/js/ui.js", "www/js/main.js"]
+  ["www/js/i18n.js", "www/js/domain.js", "www/js/state.js", "www/js/billing.js", "www/js/backup.js", "www/js/pdf.js", "www/js/ui.js", "www/js/main.js"]
     .forEach((rel) => vm.runInContext(fs.readFileSync(path.join(root, rel), "utf8"), ctx, { filename: rel }));
   const fire = (type, ev) => { (handlers[type] || []).forEach((f) => f(ev)); };
   const clickTarget = (action) => ({ closest: () => ({ getAttribute: (n) => (n === "data-action" ? action : null) }) });
@@ -544,4 +552,63 @@ test("signing preflight enforces all-or-none secrets", () => {
   assert.ok(fs.readFileSync(envFile, "utf8").includes("HAVE_KEYSTORE=true"), "exports HAVE_KEYSTORE");
 });
 
-console.log("\n" + passed + " tests passed");
+/* ---- Task 4: lifetime billing (pure logic + UI + click flow) ---- */
+test("billing: lifetime product id and entitlement mapping", () => {
+  assert.strictEqual(globalThis.FCBilling.PRODUCT_ID, "com.freelancerledger.lifetime");
+  const locked = { unlocked: false, plan: null, expiresAt: null };
+  const st = { entitlement: locked };
+  const owned = BILL.applyPurchaseResult(st, { owned: true, productId: BILL.PRODUCT_ID });
+  assert.strictEqual(owned.ok, true);
+  assert.deepStrictEqual(owned.entitlement, { unlocked: true, plan: "lifetime", expiresAt: null });
+  assert.strictEqual(BILL.applyPurchaseResult(st, { owned: false }).ok, false);
+  assert.strictEqual(BILL.applyPurchaseResult(st, { owned: true, productId: "com.other.product" }).ok, false);
+  assert.strictEqual(BILL.applyPurchaseResult(st, null).ok, false);
+  assert.deepStrictEqual(st.entitlement, locked);
+});
+
+test("billing bridge prefers native method and falls back", () => {
+  let nativeArgs = null, fallbackCalls = 0;
+  const fake = { purchase: (o) => { nativeArgs = o; return Promise.resolve({ owned: true }); } };
+  const r1 = BILL.billingViaBridge(fake, "purchase", {}, () => { fallbackCalls++; });
+  assert.strictEqual(r1.method, "native");
+  assert.deepStrictEqual(nativeArgs, {});
+  assert.strictEqual(fallbackCalls, 0);
+  const r2 = BILL.billingViaBridge(null, "purchase", {}, () => { fallbackCalls++; });
+  assert.strictEqual(r2.method, "fallback");
+  assert.strictEqual(fallbackCalls, 1);
+});
+
+test("paywall and settings offer lifetime buy/restore only when locked", () => {
+  const st = S.def(); st.settings.baseCurrency = "EGP";
+  const lockedHtml = UI.settingsHtml(st);
+  assert.ok(lockedHtml.includes('data-action="buy-lifetime"'), "settings buy button when locked");
+  assert.ok(lockedHtml.includes('data-action="restore-purchases"'), "settings restore button when locked");
+  assert.ok(UI.paywallHtml(st).includes('data-action="buy-lifetime"'), "paywall buy button");
+  st.entitlement = { unlocked: true, plan: "lifetime", expiresAt: null };
+  assert.ok(!UI.settingsHtml(st).includes('data-action="buy-lifetime"'), "no buy button when unlocked");
+});
+
+test("buy lifetime click unlocks entitlement via native billing", async () => {
+  const seed = S.def(); seed.settings.baseCurrency = "EGP";
+  const mem = new Map([["fc1", JSON.stringify(seed)]]);
+  const store = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
+  const h = makeDomSandbox(store, {
+    NativeBilling: {
+      restorePurchases: async () => ({ owned: false }),
+      purchase: async () => ({ owned: true, productId: "com.freelancerledger.lifetime" }),
+    },
+  });
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(JSON.parse(mem.get("fc1")).entitlement.unlocked, false, "restore-not-owned keeps locked");
+  const clickAction = (action) => ({ closest: () => ({ getAttribute: (n) => (n === "data-action" ? action : null) }) });
+  h.fire("click", { target: clickAction("buy-lifetime") });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  const saved = JSON.parse(mem.get("fc1"));
+  assert.deepStrictEqual(saved.entitlement, { unlocked: true, plan: "lifetime", expiresAt: null });
+  assert.strictEqual(BILL.PRODUCT_ID, "com.freelancerledger.lifetime");
+});
+
+Promise.all(pending).then(() => {
+  console.log("\n" + passed + " tests passed");
+});

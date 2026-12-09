@@ -1,4 +1,4 @@
-# Privacy Policy — Freelancer Command (مدير أعمال المستقل)
+# Privacy Policy — Freelancer Ledger (دفتر المستقل)
 
 Last updated: 2026-12-09
 

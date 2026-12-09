@@ -7,10 +7,10 @@ if (versionPropsFile.exists()) {
 }
 
 android {
-    namespace = "com.freelancercommand.app"
+    namespace = "com.freelancerledger.app"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.freelancercommand.app"
+        applicationId "com.freelancerledger.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode (versionProps.getProperty("VERSION_CODE", "2") as int)
@@ -64,6 +64,7 @@ dependencies {
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
+    implementation 'com.android.billingclient:billing:8.3.0'
 }
 
 apply from: 'capacitor.build.gradle'
