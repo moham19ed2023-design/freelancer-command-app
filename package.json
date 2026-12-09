@@ -9,7 +9,7 @@
   "scripts": {
     "build": "node tools/build-check.js",
     "test": "node tests/run.js",
-    "test:cloud": "node cloud-agent/tests/run.mjs && node cloud-agent/tests/workflows.test.mjs && node cloud-agent/tests/workflows-phase2.test.mjs && node cloud-agent/tests/workflows-phase3.test.mjs && node cloud-agent/tests/phase4-d1.test.mjs && node cloud-agent/tests/phase4-worker.test.mjs && node cloud-agent/tests/phase4-cloud.test.mjs && node cloud-agent/tests/phase5-agents.test.mjs"
+    "test:cloud": "node cloud-agent/tests/run.mjs && node cloud-agent/tests/workflows.test.mjs && node cloud-agent/tests/workflows-phase2.test.mjs && node cloud-agent/tests/workflows-phase3.test.mjs && node cloud-agent/tests/phase4-d1.test.mjs && node cloud-agent/tests/phase4-worker.test.mjs && node cloud-agent/tests/phase4-cloud.test.mjs && node cloud-agent/tests/phase5-agents.test.mjs && node cloud-agent/tests/phase6-sdk.test.mjs && node cloud-agent/tests/phase6-oauth.test.mjs && node cloud-agent/tests/phase6-agents.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "8.6.3",

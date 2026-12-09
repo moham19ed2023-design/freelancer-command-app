@@ -60,9 +60,12 @@ export function createMcpGateway({ store, vault = null, policy, transportFactory
       let init, tools, resources, prompts;
       try {
         init = await transport.initialize();
-        [tools, resources, prompts] = await Promise.all([
-          transport.listTools(), transport.listResources(), transport.listPrompts(),
-        ]);
+        tools = await transport.listTools();
+        // Resources/prompts are optional capabilities: a server without
+        // them may answer Method Not Found — treat as empty, not fatal.
+        const settled = await Promise.allSettled([transport.listResources(), transport.listPrompts()]);
+        resources = settled[0].status === "fulfilled" ? settled[0].value : [];
+        prompts = settled[1].status === "fulfilled" ? settled[1].value : [];
       } finally {
         if (transport.close) { try { await transport.close(); } catch { /* ignore */ } }
       }

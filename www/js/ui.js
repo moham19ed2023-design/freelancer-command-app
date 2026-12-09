@@ -463,7 +463,7 @@
         "<div class=\"btn-row\"><a class=\"btn primary small\" href=\"#/workflows/" + esc(wf.id) + "/build\">" + esc(t(state, "buildWorkflow")) + "</a>" +
         "<a class=\"btn small\" href=\"#/workflows/" + esc(wf.id) + "/executions\">" + esc(t(state, "executions")) + "</a></div></section>";
     }).join("") : "<p class=\"card muted\">" + esc(t(state, "noWorkflows")) + "</p>";
-    return "<div class=\"row-between\"><h1>" + esc(t(state, "workflows")) + "</h1></div>" +
+    return "<div class=\"row-between\"><h1>" + esc(t(state, "workflows")) + "</h1><a class=\"btn small\" href=\"#/mcp\">" + esc(t(state, "mcpServers")) + "</a></div>" +
       "<form id=\"form-workflow-new\" class=\"card form\">" +
       field(t(state, "workflowName"), textInput("name", "", "required maxlength=\"120\"")) +
       "<button class=\"btn primary\" type=\"submit\">" + esc(t(state, "createWorkflow")) + "</button></form>" + cards;
@@ -481,6 +481,18 @@
     return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
       "<h1>" + esc(t(state, "agents")) + "</h1>" +
       "<div id=\"agents-root\" data-agents-root=\"1\">" + cards + "</div>";
+  }
+
+  function mcpShellHtml(state, library) {
+    const bridges = (library && library.bridges) || [];
+    const cards = bridges.length ? bridges.map(function (b) {
+      return "<section class=\"card\"><strong>" + esc(b.name || "") + "</strong>" +
+        "<p class=\"muted mcp-url\">" + esc(b.url || "") + "</p>" +
+        "<p class=\"muted\">" + esc(b.status || "") + " · " + esc(b.trustTier || "") + "</p></section>";
+    }).join("") : "<p class=\"card muted\">" + esc(t(state, "noServers")) + "</p>";
+    return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
+      "<h1>" + esc(t(state, "mcpServers")) + "</h1>" +
+      "<div id=\"mcp-root\">" + cards + "</div>";
   }
 
   function cloudSetupShellHtml(state) {
@@ -533,6 +545,6 @@
     documentsHtml: documentsHtml, documentFormHtml: documentFormHtml, documentDetailHtml: documentDetailHtml,
     itemRowHtml: itemRowHtml, incomeHtml: incomeHtml, paymentFormHtml: paymentFormHtml, navHtml: navHtml,
     workflowsHtml: workflowsHtml, builderShellHtml: builderShellHtml, workflowExecutionsHtml: workflowExecutionsHtml,
-    cloudSetupShellHtml: cloudSetupShellHtml, agentsHtml: agentsHtml,
+    cloudSetupShellHtml: cloudSetupShellHtml, agentsHtml: agentsHtml, mcpShellHtml: mcpShellHtml,
   };
 })();

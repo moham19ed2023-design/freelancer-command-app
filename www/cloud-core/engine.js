@@ -43,11 +43,11 @@ export function findStartNode(graph) {
   return starts[0] || triggers[0] || (graph.nodes || [])[0] || null;
 }
 
-export function createWorkflowEngine({ store, taskService, hashFn, now = () => new Date().toISOString(), nodeRegistry = null, financeHost = null, notifySenders = {}, pollTransportFactory = null, agentRuntime = null, agentSupervisor = null }) {
+export function createWorkflowEngine({ store, taskService, hashFn, now = () => new Date().toISOString(), nodeRegistry = null, financeHost = null, notifySenders = {}, pollTransportFactory = null, agentRuntime = null, agentSupervisor = null, mcpGateway = null }) {
   if (!store || !taskService || typeof hashFn !== "function") throw new Error("engine requires store, taskService and hashFn");
   const workflows = createWorkflowService({ store, hashFn, now });
   const registry = nodeRegistry || createNodeRegistry();
-  registerBuiltinNodes(registry, { financeHost, notifySenders, pollTransportFactory });
+  registerBuiltinNodes(registry, { financeHost, notifySenders, pollTransportFactory, mcpGateway });
   if (agentRuntime) {
     registry.registerIfAbsent("agent.run", {
       description: "Run a specialist agent with the current item as context.",

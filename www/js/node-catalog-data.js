@@ -188,6 +188,30 @@ globalThis.FCNodeCatalog = {
     },
     {
       "typeVersion": 1,
+      "description": "Call a tool on a user-added MCP bridge through the gateway (policy-gated, per-tool permissions).",
+      "riskClass": "sensitive",
+      "external": true,
+      "parameters": {
+        "bridgeIdExpression": {
+          "type": "string",
+          "required": true
+        },
+        "toolNameExpression": {
+          "type": "string",
+          "required": true
+        },
+        "argsExpression": {
+          "type": "string"
+        }
+      },
+      "ports": [
+        "main",
+        "error"
+      ],
+      "type": "mcp.tool"
+    },
+    {
+      "typeVersion": 1,
       "description": "Send an email via the configured sender (sensitive: leaves the system).",
       "riskClass": "sensitive",
       "external": true,

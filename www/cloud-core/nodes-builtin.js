@@ -17,7 +17,7 @@ export function secureCompare(a, b) {
 const passthrough = ({ item }) => ({ item, port: "main" });
 
 export function registerBuiltinNodes(registry, deps = {}) {
-  const { financeHost = null, notifySenders = {}, pollTransportFactory = null } = deps;
+  const { financeHost = null, notifySenders = {}, pollTransportFactory = null, mcpGateway = null } = deps;
   const reg = (type, provider) => registry.registerIfAbsent(type, provider);
 
   reg("trigger.manual", {
@@ -216,6 +216,26 @@ export function registerBuiltinNodes(registry, deps = {}) {
       const body = evalTemplate(node.parameters.bodyTemplate);
       await notifySenders.push({ title, body });
       item.json = { ...item.json, notify: { sent: true } };
+      return { item, port: "main" };
+    },
+  });
+  reg("mcp.tool", {
+    description: "Call a tool on a user-added MCP bridge through the gateway (policy-gated, per-tool permissions).",
+    riskClass: "sensitive", ports: ["main", "error"], external: true,
+    parameters: {
+      bridgeIdExpression: { type: "string", required: true },
+      toolNameExpression: { type: "string", required: true },
+      argsExpression: { type: "string" },
+    },
+    handler: async ({ item, node, evaluate }) => {
+      if (!mcpGateway) throw new Error("mcp gateway unavailable");
+      const bridgeId = evaluate(node.parameters.bridgeIdExpression);
+      const toolName = evaluate(node.parameters.toolNameExpression);
+      const args = node.parameters.argsExpression ? evaluate(node.parameters.argsExpression) : {};
+      const res = await mcpGateway.callTool(bridgeId, toolName, args || {}, { actor: "workflow" });
+      if (res.status === "needs_approval") { const e = new Error("mcp tool needs approval"); e.code = "mcp_needs_approval"; throw e; }
+      if (res.status !== "ok") { const e = new Error("mcp tool denied: " + res.reason); e.code = "mcp_denied"; throw e; }
+      item.json = { ...item.json, mcpResult: { bridgeId, toolName, text: res.text } };
       return { item, port: "main" };
     },
   });

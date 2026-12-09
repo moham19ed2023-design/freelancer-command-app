@@ -7,8 +7,9 @@
 import {
   createWorkflowEngine, createTaskService, validateWorkflow, createAgentRegistry,
   createAgentRuntime, createSupervisor, createProviderRegistry, createMockProvider,
-  createOpenAiCompatibleProvider, createPolicy, createVault,
+  createOpenAiCompatibleProvider, createPolicy, createVault, createMcpGateway,
 } from "../cloud-core/index.js";
+import { createFetchTransportFactory, browserDnsResolver, isLocalOrigin } from "./mcp-browser-transport.js";
 
 const BM = globalThis.FCBuilderModel;
 const NODE_W = 190, NODE_H = 64;
@@ -137,9 +138,15 @@ async function createLocalAgentRuntime(store, workflowService) {
     }
   } catch { vault = null; }
   const policy = createPolicy({ hashFn: sha256Hex });
-  const runtime = createAgentRuntime({ store, registry, policy, vault, providers, financeHost: financeHostFromLocal(), workflowService });
+  const gateway = createMcpGateway({
+    store, vault, policy,
+    transportFactory: createFetchTransportFactory({ fetchFn: (u, o) => fetch(u, o), allowLoopbackHttp: isLocalOrigin() }),
+    resolver: browserDnsResolver,
+    allowPrivateHostsForTest: isLocalOrigin(),
+  });
+  const runtime = createAgentRuntime({ store, registry, policy, vault, providers, financeHost: financeHostFromLocal(), workflowService, mcpGateway: gateway });
   const supervisor = createSupervisor({ runtime, registry, store });
-  return { runtime, supervisor, registry };
+  return { runtime, supervisor, registry, gateway };
 }
 
 async function mountBuilder(workflowId) {
@@ -157,8 +164,8 @@ async function mountBuilder(workflowId) {
   try {
     let engineRef = null;
     const workflowServiceProxy = { createWorkflow: (args) => engineRef.workflows.createWorkflow(args) };
-    const { runtime, supervisor } = await createLocalAgentRuntime(store, workflowServiceProxy);
-    engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, now: nowFn, financeHost: financeHostFromLocal(), agentRuntime: runtime, agentSupervisor: supervisor });
+    const { runtime, supervisor, gateway } = await createLocalAgentRuntime(store, workflowServiceProxy);
+    engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, now: nowFn, financeHost: financeHostFromLocal(), agentRuntime: runtime, agentSupervisor: supervisor, mcpGateway: gateway });
     engineRef = engine;
   } catch (e) {
     root.textContent = String(e && e.message || e);

@@ -625,6 +625,19 @@ test("agents screen renders seeded agents with specialty labels and root mount p
   assert.ok(empty.includes(globalThis.T.ar.noAgents));
 });
 
+/* ---- Phase 6: MCP screen shell (classic fallback) ---- */
+test("mcp screen shell renders seeded bridges with status and root mount", () => {
+  const st = S.def(); st.settings.baseCurrency = "EGP";
+  const html = UI.mcpShellHtml(st, { bridges: [
+    { id: "b1", name: "Local SDK", url: "https://mcp.example.com/mcp", status: "discovered", trustTier: "L0_unverified" },
+  ] });
+  assert.ok(html.includes("Local SDK"));
+  assert.ok(html.includes("discovered"));
+  assert.ok(html.includes('id="mcp-root"'));
+  const empty = UI.mcpShellHtml(st, { bridges: [] });
+  assert.ok(empty.includes(globalThis.T.ar.noServers));
+});
+
 Promise.all(pending).then(() => {
   console.log("\n" + passed + " tests passed");
 });

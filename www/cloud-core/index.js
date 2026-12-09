@@ -18,7 +18,9 @@ export { createNodeRegistry, validateNodeParams, isPortAllowed, NodeParamError }
 export { registerBuiltinNodes, secureCompare } from "./nodes-builtin.js";
 export { createAgentRegistry, createAgentRuntime, createSupervisor, specialistDefinitions, AGENT_TOOL_CATALOG, agentToolSchemas, toolAllowed, ruleBasedAssignments } from "./agents.js";
 export { createMockProvider, createOpenAiCompatibleProvider, createProviderRegistry } from "./providers.js";
-export { createSdkTransport, createSdkTransportFactory } from "./mcp-transport-sdk.js";
+// NOTE: mcp-transport-sdk.js is deliberately NOT re-exported here: it
+// imports the bare @modelcontextprotocol/sdk specifier, which browsers
+// cannot resolve. Node/Worker code imports it by direct path.
 export {
   discoverProtectedResource, discoverAuthorizationServer, generatePkce, buildAuthorizationRequest,
   registerDynamicClient, exchangeAuthorizationCode, refreshAccessToken, createOAuthTokenRefresher,

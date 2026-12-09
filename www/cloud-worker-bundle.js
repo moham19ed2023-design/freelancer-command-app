@@ -1252,7 +1252,7 @@ function secureCompare(a, b) {
 const passthrough = ({ item }) => ({ item, port: "main" });
 
 function registerBuiltinNodes(registry, deps = {}) {
-  const { financeHost = null, notifySenders = {}, pollTransportFactory = null } = deps;
+  const { financeHost = null, notifySenders = {}, pollTransportFactory = null, mcpGateway = null } = deps;
   const reg = (type, provider) => registry.registerIfAbsent(type, provider);
 
   reg("trigger.manual", {
@@ -1454,6 +1454,26 @@ function registerBuiltinNodes(registry, deps = {}) {
       return { item, port: "main" };
     },
   });
+  reg("mcp.tool", {
+    description: "Call a tool on a user-added MCP bridge through the gateway (policy-gated, per-tool permissions).",
+    riskClass: "sensitive", ports: ["main", "error"], external: true,
+    parameters: {
+      bridgeIdExpression: { type: "string", required: true },
+      toolNameExpression: { type: "string", required: true },
+      argsExpression: { type: "string" },
+    },
+    handler: async ({ item, node, evaluate }) => {
+      if (!mcpGateway) throw new Error("mcp gateway unavailable");
+      const bridgeId = evaluate(node.parameters.bridgeIdExpression);
+      const toolName = evaluate(node.parameters.toolNameExpression);
+      const args = node.parameters.argsExpression ? evaluate(node.parameters.argsExpression) : {};
+      const res = await mcpGateway.callTool(bridgeId, toolName, args || {}, { actor: "workflow" });
+      if (res.status === "needs_approval") { const e = new Error("mcp tool needs approval"); e.code = "mcp_needs_approval"; throw e; }
+      if (res.status !== "ok") { const e = new Error("mcp tool denied: " + res.reason); e.code = "mcp_denied"; throw e; }
+      item.json = { ...item.json, mcpResult: { bridgeId, toolName, text: res.text } };
+      return { item, port: "main" };
+    },
+  });
   return registry;
 }
 
@@ -1520,9 +1540,12 @@ function createMcpGateway({ store, vault = null, policy, transportFactory, resol
       let init, tools, resources, prompts;
       try {
         init = await transport.initialize();
-        [tools, resources, prompts] = await Promise.all([
-          transport.listTools(), transport.listResources(), transport.listPrompts(),
-        ]);
+        tools = await transport.listTools();
+        // Resources/prompts are optional capabilities: a server without
+        // them may answer Method Not Found — treat as empty, not fatal.
+        const settled = await Promise.allSettled([transport.listResources(), transport.listPrompts()]);
+        resources = settled[0].status === "fulfilled" ? settled[0].value : [];
+        prompts = settled[1].status === "fulfilled" ? settled[1].value : [];
       } finally {
         if (transport.close) { try { await transport.close(); } catch { /* ignore */ } }
       }
@@ -2095,11 +2118,43 @@ function systemPrompt(agent) {
   ].filter(Boolean).join("\n");
 }
 
-function createAgentRuntime({ store, registry, policy, vault = null, providers, financeHost = null, notifySenders = {}, workflowService = null, now = () => new Date().toISOString(), maxDelegationDepth = 2 }) {
+function createAgentRuntime({ store, registry, policy, vault = null, providers, financeHost = null, notifySenders = {}, workflowService = null, mcpGateway = null, now = () => new Date().toISOString(), maxDelegationDepth = 2 }) {
   if (!registry || !policy || !providers) throw new Error("agent runtime requires registry, policy and providers");
   const dayOf = () => now().slice(0, 10);
 
+  async function toolsForAgent(agent) {
+    const out = agentToolSchemas(agent);
+    for (const entry of agent.toolAllowlist || []) {
+      if (!entry.startsWith("mcp:")) continue;
+      const rest = entry.slice(4);
+      const sep = rest.indexOf(":");
+      if (sep < 0) continue;
+      const bridgeId = rest.slice(0, sep);
+      const pattern = rest.slice(sep + 1);
+      const disc = await store.getDiscovery(bridgeId);
+      if (!disc) continue;
+      for (const t of disc.tools || []) {
+        if (pattern !== "*" && pattern !== t.name) continue;
+        const fullName = "mcp:" + bridgeId + ":" + t.name;
+        if (!out.some((x) => x.name === fullName)) {
+          out.push({ name: fullName, description: t.description || "", parameters: t.inputSchema || { type: "object", properties: {} } });
+        }
+      }
+    }
+    return out;
+  }
+
   async function executeTool(agent, name, args, ctx) {
+    if (name.startsWith("mcp:")) {
+      if (!mcpGateway) throw new Error("mcp gateway unavailable");
+      const parts = name.split(":");
+      const bridgeId = parts[1];
+      const toolName = parts.slice(2).join(":");
+      const res = await mcpGateway.callTool(bridgeId, toolName, args || {}, { actor: "agent:" + agent.id, approval: ctx.approval || null });
+      if (res.status === "needs_approval") { const e = new Error("mcp tool needs approval"); e.code = "mcp_needs_approval"; throw e; }
+      if (res.status !== "ok") throw new Error("mcp tool denied: " + res.reason);
+      return res.text;
+    }
     switch (name) {
       case "finance.list_overdue": {
         if (!financeHost) throw new Error("finance host unavailable");
@@ -2193,7 +2248,7 @@ function createAgentRuntime({ store, registry, policy, vault = null, providers, 
     }
     const usage = { tokensIn: 0, tokensOut: 0, costMicros: 0 };
     const toolCallsMade = [];
-    const tools = agentToolSchemas(agent);
+    const tools = await toolsForAgent(agent);
 
     for (let step = 0; step < maxSteps; step++) {
       let resp;
@@ -2224,7 +2279,14 @@ function createAgentRuntime({ store, registry, policy, vault = null, providers, 
           await appendAudit(store, { actor: "agent", action: "agent.tool_denied", detail: { agentId, toolName: tc.name, reason: "tool_not_allowed" } }, { now, secrets });
           continue;
         }
-        const riskClass = (AGENT_TOOL_CATALOG[tc.name] || {}).riskClass || "draft";
+        let riskClass = (AGENT_TOOL_CATALOG[tc.name] || {}).riskClass;
+        if (!riskClass && tc.name.startsWith("mcp:")) {
+          const parts = tc.name.split(":");
+          const perms = await store.listToolPermissions(parts[1]);
+          const perm = perms.find((p) => p.toolName === parts.slice(2).join(":"));
+          riskClass = (perm && perm.riskClass) || "sensitive";
+        }
+        riskClass = riskClass || "draft";
         const decision = await policy.evaluate({
           toolName: tc.name, riskClass, toolEnabled: true, args: tc.args || {},
           approval: approval && approval.toolName === tc.name ? approval : null,
@@ -2240,7 +2302,7 @@ function createAgentRuntime({ store, registry, policy, vault = null, providers, 
           continue;
         }
         try {
-          const out = await executeTool(agent, tc.name, tc.args || {}, { memoryOwner, userId, taskId });
+          const out = await executeTool(agent, tc.name, tc.args || {}, { memoryOwner, userId, taskId, approval });
           toolCallsMade.push(tc.name);
           toolResults.push(redactSecrets(typeof out === "string" ? out : JSON.stringify(out), secrets));
         } catch (e) {
@@ -2403,11 +2465,11 @@ function findStartNode(graph) {
   return starts[0] || triggers[0] || (graph.nodes || [])[0] || null;
 }
 
-function createWorkflowEngine({ store, taskService, hashFn, now = () => new Date().toISOString(), nodeRegistry = null, financeHost = null, notifySenders = {}, pollTransportFactory = null, agentRuntime = null, agentSupervisor = null }) {
+function createWorkflowEngine({ store, taskService, hashFn, now = () => new Date().toISOString(), nodeRegistry = null, financeHost = null, notifySenders = {}, pollTransportFactory = null, agentRuntime = null, agentSupervisor = null, mcpGateway = null }) {
   if (!store || !taskService || typeof hashFn !== "function") throw new Error("engine requires store, taskService and hashFn");
   const workflows = createWorkflowService({ store, hashFn, now });
   const registry = nodeRegistry || createNodeRegistry();
-  registerBuiltinNodes(registry, { financeHost, notifySenders, pollTransportFactory });
+  registerBuiltinNodes(registry, { financeHost, notifySenders, pollTransportFactory, mcpGateway });
   if (agentRuntime) {
     registry.registerIfAbsent("agent.run", {
       description: "Run a specialist agent with the current item as context.",
@@ -3209,18 +3271,18 @@ function createCore(env = {}) {
     fetchFn: (u, o) => fetch(u, o),
   }));
   const agentRegistry = createAgentRegistry({ store });
-  let engineRef = null;
-  const workflowServiceProxy = { createWorkflow: (args) => engineRef.workflows.createWorkflow(args) };
-  const agentRuntime = createAgentRuntime({ store, registry: agentRegistry, policy, vault, providers, workflowService: workflowServiceProxy });
-  const agentSupervisor = createSupervisor({ runtime: agentRuntime, registry: agentRegistry, store });
-  const engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, agentRuntime, agentSupervisor });
-  engineRef = engine;
   const gateway = createMcpGateway({
     store, vault, policy,
     transportFactory: createSdkTransportFactoryStub({ fetchFn: (u, o) => fetch(u, o) }),
     resolver: dnsResolvePublic,
     tokenRefresher: vault ? createOAuthTokenRefresher({ vault, store, fetchFn: oauthGuardedFetch }) : null,
   });
+  let engineRef = null;
+  const workflowServiceProxy = { createWorkflow: (args) => engineRef.workflows.createWorkflow(args) };
+  const agentRuntime = createAgentRuntime({ store, registry: agentRegistry, policy, vault, providers, workflowService: workflowServiceProxy, mcpGateway: gateway });
+  const agentSupervisor = createSupervisor({ runtime: agentRuntime, registry: agentRegistry, store });
+  const engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, agentRuntime, agentSupervisor, mcpGateway: gateway });
+  engineRef = engine;
   return { store, vault, policy, tasks, engine, gateway, agentRegistry, agentRuntime, agentSupervisor, providers };
 }
 
