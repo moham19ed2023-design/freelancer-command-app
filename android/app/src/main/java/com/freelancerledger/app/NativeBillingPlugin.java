@@ -122,7 +122,7 @@ public class NativeBillingPlugin extends Plugin {
     private void restoreInternal(PluginCall call) {
         billingClient.queryPurchasesAsync(
                 QueryPurchasesParams.newBuilder()
-                        .setProductType(ProductDetails.ProductType.INAPP)
+                        .setProductType(BillingClient.ProductType.INAPP)
                         .build(),
                 (billingResult, purchases) -> {
                     if (billingResult.getResponseCode() != BillingClient.BillingResponseCode.OK) {
@@ -153,7 +153,7 @@ public class NativeBillingPlugin extends Plugin {
                 .setProductList(Collections.singletonList(
                         QueryProductDetailsParams.Product.newBuilder()
                                 .setProductId(PRODUCT_ID)
-                                .setProductType(ProductDetails.ProductType.INAPP)
+                                .setProductType(BillingClient.ProductType.INAPP)
                                 .build()))
                 .build();
         billingClient.queryProductDetailsAsync(params, (billingResult, queryResult) -> {
