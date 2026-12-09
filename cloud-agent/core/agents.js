@@ -132,11 +132,43 @@ function systemPrompt(agent) {
   ].filter(Boolean).join("\n");
 }
 
-export function createAgentRuntime({ store, registry, policy, vault = null, providers, financeHost = null, notifySenders = {}, workflowService = null, now = () => new Date().toISOString(), maxDelegationDepth = 2 }) {
+export function createAgentRuntime({ store, registry, policy, vault = null, providers, financeHost = null, notifySenders = {}, workflowService = null, mcpGateway = null, now = () => new Date().toISOString(), maxDelegationDepth = 2 }) {
   if (!registry || !policy || !providers) throw new Error("agent runtime requires registry, policy and providers");
   const dayOf = () => now().slice(0, 10);
 
+  async function toolsForAgent(agent) {
+    const out = agentToolSchemas(agent);
+    for (const entry of agent.toolAllowlist || []) {
+      if (!entry.startsWith("mcp:")) continue;
+      const rest = entry.slice(4);
+      const sep = rest.indexOf(":");
+      if (sep < 0) continue;
+      const bridgeId = rest.slice(0, sep);
+      const pattern = rest.slice(sep + 1);
+      const disc = await store.getDiscovery(bridgeId);
+      if (!disc) continue;
+      for (const t of disc.tools || []) {
+        if (pattern !== "*" && pattern !== t.name) continue;
+        const fullName = "mcp:" + bridgeId + ":" + t.name;
+        if (!out.some((x) => x.name === fullName)) {
+          out.push({ name: fullName, description: t.description || "", parameters: t.inputSchema || { type: "object", properties: {} } });
+        }
+      }
+    }
+    return out;
+  }
+
   async function executeTool(agent, name, args, ctx) {
+    if (name.startsWith("mcp:")) {
+      if (!mcpGateway) throw new Error("mcp gateway unavailable");
+      const parts = name.split(":");
+      const bridgeId = parts[1];
+      const toolName = parts.slice(2).join(":");
+      const res = await mcpGateway.callTool(bridgeId, toolName, args || {}, { actor: "agent:" + agent.id, approval: ctx.approval || null });
+      if (res.status === "needs_approval") { const e = new Error("mcp tool needs approval"); e.code = "mcp_needs_approval"; throw e; }
+      if (res.status !== "ok") throw new Error("mcp tool denied: " + res.reason);
+      return res.text;
+    }
     switch (name) {
       case "finance.list_overdue": {
         if (!financeHost) throw new Error("finance host unavailable");
@@ -230,7 +262,7 @@ export function createAgentRuntime({ store, registry, policy, vault = null, prov
     }
     const usage = { tokensIn: 0, tokensOut: 0, costMicros: 0 };
     const toolCallsMade = [];
-    const tools = agentToolSchemas(agent);
+    const tools = await toolsForAgent(agent);
 
     for (let step = 0; step < maxSteps; step++) {
       let resp;
@@ -261,7 +293,14 @@ export function createAgentRuntime({ store, registry, policy, vault = null, prov
           await appendAudit(store, { actor: "agent", action: "agent.tool_denied", detail: { agentId, toolName: tc.name, reason: "tool_not_allowed" } }, { now, secrets });
           continue;
         }
-        const riskClass = (AGENT_TOOL_CATALOG[tc.name] || {}).riskClass || "draft";
+        let riskClass = (AGENT_TOOL_CATALOG[tc.name] || {}).riskClass;
+        if (!riskClass && tc.name.startsWith("mcp:")) {
+          const parts = tc.name.split(":");
+          const perms = await store.listToolPermissions(parts[1]);
+          const perm = perms.find((p) => p.toolName === parts.slice(2).join(":"));
+          riskClass = (perm && perm.riskClass) || "sensitive";
+        }
+        riskClass = riskClass || "draft";
         const decision = await policy.evaluate({
           toolName: tc.name, riskClass, toolEnabled: true, args: tc.args || {},
           approval: approval && approval.toolName === tc.name ? approval : null,
@@ -277,7 +316,7 @@ export function createAgentRuntime({ store, registry, policy, vault = null, prov
           continue;
         }
         try {
-          const out = await executeTool(agent, tc.name, tc.args || {}, { memoryOwner, userId, taskId });
+          const out = await executeTool(agent, tc.name, tc.args || {}, { memoryOwner, userId, taskId, approval });
           toolCallsMade.push(tc.name);
           toolResults.push(redactSecrets(typeof out === "string" ? out : JSON.stringify(out), secrets));
         } catch (e) {

@@ -99,18 +99,18 @@ export function createCore(env = {}) {
     fetchFn: (u, o) => fetch(u, o),
   }));
   const agentRegistry = createAgentRegistry({ store });
-  let engineRef = null;
-  const workflowServiceProxy = { createWorkflow: (args) => engineRef.workflows.createWorkflow(args) };
-  const agentRuntime = createAgentRuntime({ store, registry: agentRegistry, policy, vault, providers, workflowService: workflowServiceProxy });
-  const agentSupervisor = createSupervisor({ runtime: agentRuntime, registry: agentRegistry, store });
-  const engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, agentRuntime, agentSupervisor });
-  engineRef = engine;
   const gateway = createMcpGateway({
     store, vault, policy,
     transportFactory: createSdkTransportFactory({ fetchFn: (u, o) => fetch(u, o) }),
     resolver: dnsResolvePublic,
     tokenRefresher: vault ? createOAuthTokenRefresher({ vault, store, fetchFn: oauthGuardedFetch }) : null,
   });
+  let engineRef = null;
+  const workflowServiceProxy = { createWorkflow: (args) => engineRef.workflows.createWorkflow(args) };
+  const agentRuntime = createAgentRuntime({ store, registry: agentRegistry, policy, vault, providers, workflowService: workflowServiceProxy, mcpGateway: gateway });
+  const agentSupervisor = createSupervisor({ runtime: agentRuntime, registry: agentRegistry, store });
+  const engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, agentRuntime, agentSupervisor, mcpGateway: gateway });
+  engineRef = engine;
   return { store, vault, policy, tasks, engine, gateway, agentRegistry, agentRuntime, agentSupervisor, providers };
 }
 
