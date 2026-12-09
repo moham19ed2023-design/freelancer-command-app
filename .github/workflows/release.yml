@@ -21,6 +21,7 @@ jobs:
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      HAVE_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
 
     steps:
       - name: Checkout repository
@@ -61,7 +62,7 @@ jobs:
         run: npx cap sync android
 
       - name: Decode upload keystore (only when secrets are configured)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        if: env.HAVE_KEYSTORE == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -70,7 +71,7 @@ jobs:
           echo "Upload keystore decoded; AAB will be signed."
 
       - name: Warn when unsigned
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 == '' }}
+        if: env.HAVE_KEYSTORE != 'true'
         run: echo "::warning::No ANDROID_KEYSTORE_BASE64 secret - AAB will be UNSIGNED and cannot be uploaded to Google Play. See docs/RELEASE_RUNBOOK.md."
 
       - name: Build release App Bundle
