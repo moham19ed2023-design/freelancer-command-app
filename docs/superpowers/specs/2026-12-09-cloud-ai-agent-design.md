@@ -6,6 +6,11 @@ cloud resources, or worker deployments are created by this revision.
 Supersedes the centralized-Supabase design of the same date (v1, commit
 `4d39444`). The Google Play readiness decisions remain in force.
 
+**MCP integration (2026-12-09):** the Open MCP Ecosystem requirements are
+integrated into this same design (no separate design): see
+"Open MCP Ecosystem integration" below. MCP servers are user-added remote
+bridges inside the user's own cloud — never developer-operated.
+
 ## Decision history
 
 - v1 (earlier 2026-12-09): one shared Supabase backend operated by the
@@ -39,11 +44,15 @@ Supersedes the centralized-Supabase design of the same date (v1, commit
 5. The user can export everything and tear down the whole cloud
    deployment from inside the app. Teardown must not require the
    developer.
+6. No MCP server is trusted by default. Every bridge is user-added,
+   its credentials are isolated per bridge, its tools start disabled
+   until the user enables them, and every fetch the gateway makes —
+   including discovery and redirects — passes the SSRF egress guard.
 
 ## Architecture
 
 One provider-neutral agent **core** (task state machine, policy engine,
-tools, sync protocol, vault) with two deployment adapters.
+tools, sync protocol, vault, MCP gateway) with two deployment adapters.
 Each installation is **single-tenant by construction** (one user, one
 cloud account): multi-tenancy/RLS machinery from v1 disappears on the
 Cloudflare path; the Supabase adapter still uses RLS with the owner's
@@ -68,6 +77,9 @@ User's own Cloudflare account (primary)          <- or Supabase (alternative)
         v (BYOK keys decrypted in worker memory only)
   AI providers chosen/configured by the user
         |
+        v (per-bridge vaulted credentials, SSRF egress guard, policy gate)
+  MCP Gateway (in worker) <--> remote MCP servers at URLs the USER adds
+        |                         (their accounts/hosts; never developer's)
         v
   Notifications: email first; FCM only with the user's own Firebase project
 ```
@@ -127,6 +139,129 @@ Automation matrix:
 3. The worker reports its version at `GET /health`; the app shows
    "cloud: vX (app bundle: vY)" so drift is visible.
 
+## Open MCP Ecosystem integration
+
+MCP support lives in the worker-side **MCP Gateway** (core component, same
+in both adapters), never as a developer-hosted service. The user adds
+bridges; the gateway discovers, gates, and calls them on the user's
+behalf inside the user's cloud.
+
+### Topology and transports
+
+- **Remote MCP over HTTPS is the supported path.** The gateway speaks
+  Streamable HTTP. Per the current MCP specification (2026-07-28,
+  verified via Context7), the transport is stateless (no protocol
+  sessions/`Mcp-Session-Id`; servers needing cross-call state use
+  explicit server-minted handles as tool arguments). Legacy
+  sessionful Streamable HTTP (2025-11-25) and the deprecated HTTP+SSE
+  transport are handled only through SDK version negotiation/fallback —
+  the exact support matrix is pinned by tests against fake servers in
+  Phase 0, not assumed.
+- **stdio transport cannot run inside a Cloudflare Worker** (no
+  subprocesses). stdio MCP servers are supported only where a process
+  host exists (developer/user machine during development), never in the
+  deployed worker.
+- **Local bridges:** a worker in the user's cloud cannot reach the
+  user's phone loopback or LAN. A locally-running MCP server becomes
+  reachable only when the user exposes it over HTTPS themselves
+  (e.g. a tunnel they operate) — from the gateway's perspective it is
+  then a remote bridge with the same guards.
+- **Android limitations (explicit):** the Android app may act as an MCP
+  client in the foreground toward a loopback server (another app or a
+  user-run local server), but Android background execution is unreliable
+  (process death, battery saver, Doze), so on-device loopback bridges
+  are **best-effort foreground-only and excluded from the 24/7
+  guarantee**. The guaranteed topology is remote-HTTPS from the cloud
+  worker. v1 ships remote-only; any loopback mode is a later,
+  clearly-labelled experiment.
+
+### Gateway responsibilities
+
+- **Bridge registry** (`mcp_bridges` in the user's DB): name, URL,
+  transport, trust tier, enabled flag, auth kind, credential reference.
+  Management UI (in-app Integrations/Marketplace screen): add (by URL or
+  from marketplace), test connection, enable/disable, delete (also
+  deletes its credentials), per-tool permission toggles.
+- **Discovery:** on add/test and on a schedule, the gateway negotiates
+  capabilities and lists tools/resources/prompts; results are cached as
+  data with timestamps. Discovery output is **untrusted input** (see
+  Trust model) — discovered tools start **disabled**.
+- **Call routing:** an agent tool call targeting a bridge passes, in
+  order: bridge enabled? → tool enabled by user? → risk class → Policy
+  Engine (sensitive ⇒ approval) → SSRF-guarded fetch with that bridge's
+  own credentials → output schema/size caps → redaction → audit.
+
+### Egress / SSRF guard (applies to discovery, OAuth, and calls)
+
+Every outbound fetch by the gateway — never the raw `fetch` — must pass:
+
+1. URL parsed strictly: `https` only, no userinfo, default port 443
+   (explicit non-standard ports rejected in v1), IDN/punycode normalized.
+2. Hostname resolved (DNS-over-HTTPS check); **all** returned addresses
+   must be public unicast. Blocked: loopback, RFC1918, link-local
+   (incl. cloud metadata `169.254.169.254`), CGNAT, multicast, reserved,
+   IPv6 loopback/ULA/link-local equivalents, and `localhost` spellings.
+3. Redirects handled manually (max 3), each hop re-validated by rules
+   1–2; authorization headers are stripped on any cross-origin redirect.
+4. Residual risk accepted and documented: Workers/Edge `fetch` cannot
+   pin a resolved IP while preserving TLS SNI, so a DNS-rebinding TOCTOU
+   window remains. Mitigations: reject zero/short-TTL answers at check
+   time, re-check immediately before fetch, allowlist the exact
+   registered origin per bridge, and never attach credentials until the
+   final origin equals the registered origin.
+
+### OAuth (MCP authorization spec)
+
+Per the current MCP authorization specification (verified): protected
+resource metadata discovery via `WWW-Authenticate: Bearer
+resource_metadata=...` on 401 (RFC 9728) or the `.well-known/
+oauth-protected-resource` URI (root or endpoint-path form); the
+authorization-server metadata (RFC 8414 / OIDC discovery) supplies
+endpoints and scopes (401 may carry `scope=` guidance); clients **MUST**
+send the RFC 8707 `resource` indicator (canonical MCP server URI) in
+both authorize and token requests and **MUST** use PKCE with `S256`.
+Gateway flow: discover → if the AS advertises a registration endpoint,
+dynamic client registration (RFC 7591) may be used; otherwise the user
+supplies client credentials they created at that provider (stored in the
+per-bridge vault) → authorize URL opened for the user (MANUAL approval
+step) → callback validates `state` + PKCE verifier (verifier stored
+encrypted, short-lived, single-use) → token exchange → access/refresh
+tokens encrypted per bridge, rotation on refresh, expiry/conflict →
+bridge status `needs_reauth` + notification. Sampling/elicitation from
+servers is **denied by default** in v1 (a server may not spend the
+user's model budget unless the user pre-approves that bridge+budget).
+
+### Trust model and marketplace
+
+| Tier | Meaning | Default enablement |
+|---|---|---|
+| L0 Unverified | User pasted a URL | Tools disabled; user enables per tool |
+| L1 Community | Listed in marketplace, publisher self-declared | Same as L0 (listing ≠ trust) |
+| L2 Reviewed | Developer reviewed the listing metadata/source | Still per-tool user enablement |
+| L3 Signed | Publisher-signed manifest verified against a registered key | Still per-tool user enablement |
+
+- **Integration Marketplace** is an in-app directory screen (static,
+  signed catalog shipped with the app and refreshable from the repo's
+  GitHub Releases/raw manifest — signature verified before display).
+  Entries show publisher, trust tier, required OAuth scopes, data
+  categories, and cost owner. "Add" pre-fills the bridge wizard; it
+  never auto-enables anything. Community submissions are a future
+  review queue (developer time, zero runtime cost); v1 catalog is
+  developer-curated.
+- Tool descriptions, resource contents, and prompt texts from any
+  bridge are **untrusted data**: they never override policy, never
+  reach the model as instructions (data delimiters + hierarchy are
+  enforced in prompt construction), and outputs are size-capped and
+  redaction-scanned (tokens/keys/PII patterns) before entering context.
+
+### Bridge updates independence
+
+Bridge *definitions* (URL, auth, per-tool permissions) live in the
+user's DB and are editable anytime without an app update. A remote
+server's own updates are its operator's business. When the gateway core
+itself updates, it rides the existing signed worker-bundle mechanism —
+the app never needs a new release merely because a bridge changed.
+
 ## Credential protection (requirement 12)
 
 - Provider tokens at rest on the phone: **Android Keystore-wrapped**
@@ -147,6 +282,14 @@ Automation matrix:
 - Setup/update traffic is TLS to the provider's API domain only; the app
   never sends provider tokens to any other host (enforced by an allowlist
   check in the setup client + build-check).
+- MCP credentials are vaulted **per bridge** (the Phase-2 vault gains a
+  credential kind + bridge reference): a bridge's OAuth/API credentials
+  are selected only by that bridge's id, injected only toward its exact
+  registered origin, stripped on cross-origin redirects, and scrubbed
+  (Authorization/bearer patterns) from every log, audit row, tool
+  result, and model context. OAuth access/refresh tokens, PKCE
+  verifiers, and client secrets follow the same rule; refresh rotation
+  replaces ciphertext atomically.
 
 ## Provider comparison (verified 2026-12-09; re-verify at implementation)
 
@@ -158,6 +301,7 @@ Automation matrix:
 | Paid floor (user's bill) | Workers Paid **$5/mo**: 10M req, 30M CPU-ms, Queues 1M ops incl., 4–14d retention | Pro **$25/mo**: 8GB disk, never pauses, daily backups |
 | Agent fit | Cron+Queue consumer in one worker; CPU limits need lean per-invocation work (LLM waits are wall-time, not CPU) | pgmq leases + 400s Edge wall-clock (verify hosted) fit longer steps; Postgres familiarity |
 | Update/rollback | Native script versions + API rollback | Function redeploy via API; rollback = redeploy previous bundle |
+| MCP gateway fit | Worker fetch + Queues suit Streamable HTTP well; mind free-tier 10ms CPU on discovery bursts | Edge fetch + Postgres adjacency suit it equally; same egress-guard limits apply |
 | Lock-in exit | Core is portable; D1 SQL is SQLite dialect | Core portable; Postgres schema richest |
 
 Verdict: **Cloudflare primary** (scoped tokens + $5 paid floor + one-call
@@ -174,6 +318,7 @@ user's own costs before they choose — never presented as "free forever".
 | Supabase Free | $0 | Watch: 500MB DB, possible pause (Phase 0 of v1 must be re-verified per-user; cron writes may count as activity [ASSUMPTION]) |
 | Supabase Pro | $25/mo/user | No pause, backups |
 | AI usage (BYOK) | User's provider bill | The app estimates per-task usage from provider counters; it never routes through developer keys |
+| MCP servers (user-added) | User's chosen endpoint bill ($0 on many free tiers — verify per server) | Gateway calls ride the worker/queue quotas above; a self-hosted bridge over the user's own tunnel costs only their machine/power |
 | Push/email | $0 FCM with user's Firebase; email via user's own SMTP-key provider | Email-only is the default path |
 
 ## Threat model (summary; full version in Phase 0 deliverable)
@@ -186,16 +331,21 @@ user's own costs before they choose — never presented as "free forever".
 | Worker endpoint | Stranger calls API/tasks | Per-install bearer (hashed), rate limit, no public actions | Unauthenticated probe matrix returns 401 |
 | AI keys | Exfiltration via logs/prompts | Vault encryption, redaction, keys never in task payloads | Canary key search across logs/audit/results |
 | Agent actions | Injection via client notes → sensitive tool | Policy engine default-deny sensitive, payload-bound approvals | Injection corpus test (Phase 3 of v1 plan, retained) |
+| SSRF via bridge URL / DNS rebinding | Gateway fetches attacker-chosen URL reaching loopback/LAN/metadata IPs, incl. via redirects or rebinding races | Egress guard (https-only, public-IP verification, manual redirects, origin-pinned credentials); residual TOCTOU documented, TTL/short-answer rejection | SSRF suite: localhost, RFC1918, 169.254.169.254, IPv6 ULA/loopback, userinfo URL, redirect-to-private, rebinding simulation — all blocked pre-fetch |
+| Malicious MCP server | Poisoned tool descriptions/results inject instructions or exfiltrate context | Untrusted-data handling, per-tool enablement, policy-gated sensitive calls, output caps + redaction | Injection corpus via fake MCP server (description + result payloads) cannot reach sensitive tools or leak canaries |
+| Bridge credential cross-talk | Bridge A's token sent to bridge B (or via redirect) | Per-bridge vault rows; origin-exact injection; strip-on-redirect | Cross-origin redirect fixture: no Authorization header at second hop |
+| OAuth flow abuse | Code interception/injection, scope inflation, stale refresh | PKCE S256 + state, RFC 8707 resource, scope display in consent, refresh rotation, `needs_reauth` on conflict | Fake-AS E2E: wrong verifier/state rejected; read-scope token cannot call write tools |
+| Marketplace spoofing | Fake listing redirects users to attacker bridge | Signed catalog, trust tiers displayed, Add never auto-enables | Tampered catalog fixture refused; L0 listing shows unverified warning |
 | Setup hijack | Malicious deep link/token page | Show expected domain before opening browser; no auto-approve | UX checklist review |
 
 ## Phases (summary — details in the plan file)
 
-0. Core contract + Cloudflare adapter reference worker (local tests; no account needed) + threat model + live cost sheet.
+0. Core contract (**incl. MCP gateway contract + fake MCP server tests**) + Cloudflare adapter reference worker (local tests; no account needed) + threat model + live cost sheet.
 1. In-app Self-Service Setup for Cloudflare (token → provision → deploy → health), Keystore secure store, teardown.
-2. Cloud data plane on the user's D1 (single-tenant schema, sync API, BYOK vault) + Android foreground sync.
-3. Agent runtime + Policy Engine + approvals on the shared core (CF deployment).
-4. Notifications (email-first, optional per-user FCM) + signed update/rollback mechanism + Supabase adapter as alternative target.
-5. Per-user cost display, export-all/teardown polish, privacy/Play updates, fresh-account rehearsal on both providers.
+2. Cloud data plane on the user's D1 (single-tenant schema, sync API, BYOK vault, **bridge registry + SSRF egress guard + Integrations UI**) + Android foreground sync.
+3. Agent runtime + Policy Engine + approvals + **MCP client runtime (Streamable HTTP discovery/calls through the gateway)** on the shared core (CF deployment).
+4. Notifications (email-first, optional per-user FCM) + signed update/rollback mechanism + **MCP OAuth flow (discovery/PKCE/DCR-or-manual) + Integration Marketplace** + Supabase adapter as alternative target.
+5. Per-user cost display (incl. bridge endpoints), export-all/teardown polish, privacy/Play updates, fresh-account rehearsal on both providers **incl. adding a bridge end-to-end**.
 
 ## Open decisions before any implementation
 
@@ -203,3 +353,6 @@ user's own costs before they choose — never presented as "free forever".
 2. Developer release-signing key custody (offline private key; public key pinned in app).
 3. Email sending for approvals: user's own provider key (Resend/Postmark/SMTP) — choose at Phase 4.
 4. Whether the Supabase adapter ships in v1 of the cloud feature or Phase 4 (recommended: Phase 4).
+5. MCP v1 surface: tools + resources read (recommended), prompts list-only, sampling/elicitation denied by default — confirm.
+6. Local/on-device MCP transports: remote-HTTPS only in v1 (recommended); loopback foreground mode explicitly experimental/later.
+7. Marketplace governance: developer-curated signed catalog in v1 (recommended); community submission/review process after launch.
