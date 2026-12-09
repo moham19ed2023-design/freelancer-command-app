@@ -106,3 +106,43 @@ CREATE TABLE IF NOT EXISTS usage_counters (
   cost_micros INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (user_id, day)
 );
+
+-- Workflows, immutable versions, executions (Phase 4 cloud binding).
+-- workflow_versions rows are never updated by the application.
+CREATE TABLE IF NOT EXISTS workflows (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  head_version_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workflow_versions (
+  id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL,
+  author TEXT NOT NULL DEFAULT 'user',
+  label TEXT,
+  graph_json TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_versions_workflow ON workflow_versions(workflow_id, created_at);
+
+CREATE TABLE IF NOT EXISTS executions (
+  id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL,
+  version_id TEXT NOT NULL,
+  graph_hash TEXT NOT NULL,
+  owner TEXT NOT NULL DEFAULT 'cloud',
+  status TEXT NOT NULL,
+  task_id TEXT,
+  trigger_json TEXT NOT NULL DEFAULT '{}',
+  state_json TEXT NOT NULL DEFAULT '{}',
+  result_json TEXT,
+  error_json TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_executions_workflow ON executions(workflow_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_executions_status ON executions(status, created_at);

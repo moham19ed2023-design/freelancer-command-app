@@ -171,4 +171,78 @@ export class D1Store {
     const r = await this.stmt(`SELECT tokens,cost_micros FROM usage_counters WHERE user_id=? AND day=?`, userId, day).first();
     return r ? { tokens: r.tokens, costMicros: r.cost_micros } : { tokens: 0, costMicros: 0 };
   }
+
+  /* --- Workflows / versions / executions (Phase 4) --- */
+  async putWorkflow(w) {
+    await this.stmt(`INSERT INTO workflows (id,name,head_version_id,created_at,updated_at) VALUES (?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name,head_version_id=excluded.head_version_id,updated_at=excluded.updated_at`,
+      w.id, w.name, w.headVersionId || null, w.createdAt, w.updatedAt).run();
+    return this.getWorkflow(w.id);
+  }
+  async getWorkflow(id) {
+    const r = await this.stmt(`SELECT * FROM workflows WHERE id=?`, id).first();
+    return r ? { id: r.id, name: r.name, headVersionId: r.head_version_id, createdAt: r.created_at, updatedAt: r.updated_at } : null;
+  }
+  async listWorkflows() {
+    const res = await this.stmt(`SELECT * FROM workflows ORDER BY created_at`).all();
+    return (res.results || []).map((r) => ({ id: r.id, name: r.name, headVersionId: r.head_version_id, createdAt: r.created_at, updatedAt: r.updated_at }));
+  }
+  async putWorkflowVersion(v) {
+    try {
+      await this.stmt(`INSERT INTO workflow_versions (id,workflow_id,author,label,graph_json,hash,created_at) VALUES (?,?,?,?,?,?,?)`,
+        v.id, v.workflowId, v.author || "user", v.label || null, js(v.graph), v.hash, v.createdAt).run();
+    } catch (e) {
+      if (/unique|constraint/i.test(String(e && e.message))) throw new UniqueViolation("workflow versions are immutable");
+      throw e;
+    }
+    return this.getWorkflowVersion(v.workflowId, v.id);
+  }
+  async getWorkflowVersion(workflowId, versionId) {
+    const r = await this.stmt(`SELECT * FROM workflow_versions WHERE workflow_id=? AND id=?`, workflowId, versionId).first();
+    return r ? { id: r.id, workflowId: r.workflow_id, author: r.author, label: r.label, graph: pj(r.graph_json), hash: r.hash, createdAt: r.created_at } : null;
+  }
+  async listWorkflowVersions(workflowId) {
+    const res = await this.stmt(`SELECT * FROM workflow_versions WHERE workflow_id=? ORDER BY created_at DESC, rowid DESC`, workflowId).all();
+    return (res.results || []).map((r) => ({ id: r.id, workflowId: r.workflow_id, author: r.author, label: r.label, graph: pj(r.graph_json), hash: r.hash, createdAt: r.created_at }));
+  }
+  async putExecution(e) {
+    try {
+      await this.stmt(`INSERT INTO executions (id,workflow_id,version_id,graph_hash,owner,status,task_id,trigger_json,state_json,result_json,error_json,version,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        e.id, e.workflowId, e.versionId, e.graphHash, e.owner, e.status, e.taskId || null,
+        js(e.trigger || {}), js(e.state), js(e.result ?? null), js(e.error ?? null), e.version || 1, e.createdAt, e.updatedAt).run();
+    } catch (err) {
+      if (/unique|constraint/i.test(String(err && err.message))) throw new UniqueViolation("duplicate execution id");
+      throw err;
+    }
+    return this.getExecution(e.id);
+  }
+  _rowExecution(r) {
+    return r ? {
+      id: r.id, workflowId: r.workflow_id, versionId: r.version_id, graphHash: r.graph_hash,
+      owner: r.owner, status: r.status, taskId: r.task_id, trigger: pj(r.trigger_json),
+      state: pj(r.state_json), result: pj(r.result_json), error: pj(r.error_json),
+      version: r.version, createdAt: r.created_at, updatedAt: r.updated_at,
+    } : null;
+  }
+  async getExecution(id) {
+    return this._rowExecution(await this.stmt(`SELECT * FROM executions WHERE id=?`, id).first());
+  }
+  async listExecutions({ workflowId, limit = 50 } = {}) {
+    const res = await (workflowId
+      ? this.stmt(`SELECT * FROM executions WHERE workflow_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?`, workflowId, limit)
+      : this.stmt(`SELECT * FROM executions ORDER BY created_at DESC, rowid DESC LIMIT ?`, limit)).all();
+    return (res.results || []).map((r) => this._rowExecution(r));
+  }
+  async updateExecutionIfVersion(id, expectedVersion, patch) {
+    const cur = await this.getExecution(id);
+    if (!cur || cur.version !== expectedVersion) return null;
+    const next = { ...cur, ...patch, version: cur.version + 1, updatedAt: patch.updatedAt || cur.updatedAt };
+    const r = await this.stmt(
+      `UPDATE executions SET workflow_id=?,version_id=?,graph_hash=?,owner=?,status=?,task_id=?,trigger_json=?,state_json=?,result_json=?,error_json=?,version=?,updated_at=? WHERE id=? AND version=?`,
+      next.workflowId, next.versionId, next.graphHash, next.owner, next.status, next.taskId || null,
+      js(next.trigger || {}), js(next.state), js(next.result ?? null), js(next.error ?? null),
+      next.version, next.updatedAt, id, expectedVersion).run();
+    if (!r || !r.meta || r.meta.changes !== 1) return null;
+    return next;
+  }
 }

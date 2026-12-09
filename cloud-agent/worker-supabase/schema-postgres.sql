@@ -120,6 +120,45 @@ CREATE TABLE IF NOT EXISTS usage_counters (
   PRIMARY KEY (user_id, day)
 );
 
+-- Workflows, immutable versions, executions (Phase 4 cloud binding).
+CREATE TABLE IF NOT EXISTS workflows (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  head_version_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workflow_versions (
+  id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL,
+  author TEXT NOT NULL DEFAULT 'user',
+  label TEXT,
+  graph_json JSONB NOT NULL,
+  hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_versions_workflow ON workflow_versions(workflow_id, created_at);
+
+CREATE TABLE IF NOT EXISTS executions (
+  id TEXT PRIMARY KEY,
+  workflow_id TEXT NOT NULL,
+  version_id TEXT NOT NULL,
+  graph_hash TEXT NOT NULL,
+  owner TEXT NOT NULL DEFAULT 'cloud',
+  status TEXT NOT NULL,
+  task_id TEXT,
+  trigger_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  state_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  result_json JSONB,
+  error_json JSONB,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_executions_workflow ON executions(workflow_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_executions_status ON executions(status, created_at);
+
 -- RLS (owner-scoped; the worker uses service_role but must still scope
 -- every query by user_id — RLS is defense in depth, not the only guard):
 ALTER TABLE agent_tasks ENABLE ROW LEVEL SECURITY;
@@ -128,4 +167,5 @@ CREATE POLICY agent_tasks_owner ON agent_tasks
   USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
 -- (Apply the same ENABLE+FORCE+owner policy pattern to approvals,
 --  credentials, mcp_bridges, tool_permissions, discovery_cache,
---  agent_schedules, usage_counters; audit_logs: SELECT+INSERT only.)
+--  agent_schedules, usage_counters, workflows, workflow_versions,
+--  executions; audit_logs: SELECT+INSERT only.)
