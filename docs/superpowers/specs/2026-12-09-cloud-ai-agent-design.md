@@ -6,6 +6,14 @@ cloud resources, or worker deployments are created by this revision.
 Supersedes the centralized-Supabase design of the same date (v1, commit
 `4d39444`). The Google Play readiness decisions remain in force.
 
+> **Platform superset (2026-12-09):** this design now sits inside the
+> unified platform architecture
+> (`2026-12-09-platform-architecture-design.md`): Workflow Engine,
+> Visual Builder, Multi-Agent System, and Plugin System build on the
+> core contracts proven here (Phase 0, commit `2a0766c`). This document
+> remains the detail spec for deployment, credentials, SSRF, OAuth, and
+> the MCP gateway.
+
 **MCP integration (2026-12-09):** the Open MCP Ecosystem requirements are
 integrated into this same design (no separate design): see
 "Open MCP Ecosystem integration" below. MCP servers are user-added remote

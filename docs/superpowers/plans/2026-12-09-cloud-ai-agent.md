@@ -6,6 +6,11 @@
 > implement from the old revision. This revision creates **no** cloud
 > resources, migrations, or deployments until a phase explicitly says so
 > against a user-provided account.
+>
+> **Build-order update (2026-12-09):** sequencing now follows
+> `2026-12-09-platform-implementation.md` (Workflow Core first, cloud
+> binding in its Phase 4). The provisioning/sync steps in this plan's
+> Phases 1–2 are incorporated there unchanged.
 
 **Goal:** Freelancer Ledger's optional 24/7 cloud agent runs entirely in each buyer's own cloud account (Cloudflare primary, Supabase alternative), provisioned and updated from inside the app, at zero ongoing cost to the developer.
 
