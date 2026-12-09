@@ -41,7 +41,8 @@ if (!/bundleRelease/.test(readRel(".github/workflows/release.yml"))) {
 need("android/app/src/main/res/xml/data_extraction_rules.xml");
 need("PRIVACY.md");
 const manifest = readRel("android/app/src/main/AndroidManifest.xml");
-if (/android\.permission\.INTERNET/.test(manifest)) {
+const internetUses = manifest.match(/<uses-permission[^>]*android\.permission\.INTERNET[^>]*>/g) || [];
+if (internetUses.some((u) => !/tools:node="remove"/.test(u))) {
   console.error("INTERNET permission present but app is fully offline"); failed = true;
 }
 if (!/android:dataExtractionRules="@xml\/data_extraction_rules"/.test(manifest)) {
