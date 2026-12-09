@@ -11,7 +11,7 @@ import { appendAudit } from "./tasks.js";
 
 export const MAX_TOOL_OUTPUT_CHARS = 20000;
 
-export function createMcpGateway({ store, vault = null, policy, transportFactory, resolver, now = () => new Date().toISOString() }) {
+export function createMcpGateway({ store, vault = null, policy, transportFactory, resolver, now = () => new Date().toISOString(), tokenRefresher = null, allowPrivateHostsForTest = false }) {
   if (typeof transportFactory !== "function") throw new Error("gateway requires a transportFactory");
   async function getBridgeOrThrow(bridgeId) {
     const b = await store.getBridge(bridgeId);
@@ -20,17 +20,32 @@ export function createMcpGateway({ store, vault = null, policy, transportFactory
   }
   async function bridgeSecret(bridge) {
     if (!bridge.credentialId || !vault) return null;
-    try { return await vault.getPlaintext(bridge.credentialId, "mcp", bridge.id); }
-    catch { return null; }
+    if (bridge.authKind === "oauth" && tokenRefresher) {
+      try { return await tokenRefresher(bridge); } catch { return null; }
+    }
+    const kind = bridge.authKind === "oauth" ? "mcp_oauth" : "mcp";
+    try {
+      const plain = await vault.getPlaintext(bridge.credentialId, kind, bridge.id);
+      if (bridge.authKind === "oauth") {
+        try { const parsed = JSON.parse(plain); return parsed && parsed.accessToken ? parsed.accessToken : null; }
+        catch { return null; }
+      }
+      return plain;
+    } catch { return null; }
+  }
+  async function assertEgress(bridge) {
+    if (allowPrivateHostsForTest) return; // tests only (loopback SDK servers)
+    await assertHostPublic(new URL(bridge.url).hostname, resolver);
   }
 
-  return {
+  const gateway = {
     async registerBridge({ name, url, trustTier = "L0_unverified", authKind = "none", credentialId = null }) {
-      const parsed = validateBridgeUrl(url);
+      const parsed = allowPrivateHostsForTest ? new URL(String(url)) : validateBridgeUrl(url);
       const bridge = {
         id: newId("bridge"), name: String(name || parsed.hostname), url: parsed.toString(),
         trustTier, authKind, credentialId: credentialId || null,
-        enabled: true, status: "pending_test", createdAt: now(), updatedAt: now(),
+        enabled: true, status: "pending_test", lastTestAt: null, lastError: null,
+        createdAt: now(), updatedAt: now(),
       };
       await store.putBridge(bridge);
       await appendAudit(store, { actor: "user", action: "bridge.registered", bridgeId: bridge.id, detail: { name: bridge.name, trustTier } }, { now });
@@ -39,13 +54,18 @@ export function createMcpGateway({ store, vault = null, policy, transportFactory
 
     async discover(bridgeId) {
       const bridge = await getBridgeOrThrow(bridgeId);
-      await assertHostPublic(new URL(bridge.url).hostname, resolver);
+      await assertEgress(bridge);
       const secret = await bridgeSecret(bridge);
       const transport = transportFactory(bridge, { credential: secret });
-      const init = await transport.initialize();
-      const [tools, resources, prompts] = await Promise.all([
-        transport.listTools(), transport.listResources(), transport.listPrompts(),
-      ]);
+      let init, tools, resources, prompts;
+      try {
+        init = await transport.initialize();
+        [tools, resources, prompts] = await Promise.all([
+          transport.listTools(), transport.listResources(), transport.listPrompts(),
+        ]);
+      } finally {
+        if (transport.close) { try { await transport.close(); } catch { /* ignore */ } }
+      }
       const discovery = {
         bridgeId, protocolVersion: init.protocolVersion, capabilities: init.capabilities,
         serverInfo: init.serverInfo, tools, resources, prompts, fetchedAt: now(),
@@ -60,7 +80,7 @@ export function createMcpGateway({ store, vault = null, policy, transportFactory
           });
         }
       }
-      await store.putBridge({ ...bridge, status: "discovered", updatedAt: now() });
+      await store.putBridge({ ...bridge, status: "discovered", lastTestAt: now(), lastError: null, updatedAt: now() });
       await appendAudit(store, { actor: "system", action: "bridge.discovered", bridgeId, detail: { toolCount: tools.length, resourceCount: resources.length, protocolVersion: init.protocolVersion } }, { now });
       return discovery;
     },
@@ -120,10 +140,11 @@ export function createMcpGateway({ store, vault = null, policy, transportFactory
       if (policyResult.decision === "needs_approval") {
         return { status: "needs_approval", reason: policyResult.reason, payloadHash: policyResult.payloadHash, riskClass: perm.riskClass };
       }
-      await assertHostPublic(new URL(bridge.url).hostname, resolver);
+      await assertEgress(bridge);
       const secret = await bridgeSecret(bridge);
       const transport = transportFactory(bridge, { credential: secret });
       const result = await transport.callTool(toolName, args);
+      if (transport.close) { try { await transport.close(); } catch { /* ignore */ } }
       const rawText = (result.content || []).map((c) => (c && c.type === "text" ? c.text : "")).join("");
       const truncated = rawText.length > MAX_TOOL_OUTPUT_CHARS;
       const capped = truncated ? rawText.slice(0, MAX_TOOL_OUTPUT_CHARS) : rawText;
@@ -131,5 +152,26 @@ export function createMcpGateway({ store, vault = null, policy, transportFactory
       await appendAudit(store, { actor: ctx.actor || "agent", action: "tool.called", bridgeId, detail: { toolName, truncated, outputChars: rawText.length } }, { now, secrets: [secret] });
       return { status: "ok", text, truncated, rawLength: rawText.length, isError: !!result.isError };
     },
+
+    async testConnection(bridgeId) {
+      const bridge = await getBridgeOrThrow(bridgeId);
+      try {
+        const discovery = await gateway.discover(bridgeId);
+        return {
+          ok: true, bridgeId, protocolVersion: discovery.protocolVersion,
+          toolCount: discovery.tools.length, resourceCount: discovery.resources.length,
+          promptCount: discovery.prompts.length, serverInfo: discovery.serverInfo,
+        };
+      } catch (e) {
+        const message = String((e && e.message) || e);
+        try {
+          const cur = await getBridgeOrThrow(bridgeId);
+          await store.putBridge({ ...cur, status: "error", lastTestAt: now(), lastError: message, updatedAt: now() });
+        } catch { /* keep original error */ }
+        await appendAudit(store, { actor: "user", action: "bridge.test_failed", bridgeId, detail: { error: message } }, { now });
+        return { ok: false, bridgeId, error: message };
+      }
+    },
   };
+  return gateway;
 }
