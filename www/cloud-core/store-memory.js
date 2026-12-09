@@ -20,6 +20,8 @@ export class InMemoryStore {
     this.workflows = new Map();
     this.workflowVersions = new Map(); // workflowId|versionId -> snapshot (immutable)
     this.executions = new Map();
+    this.agents = new Map();
+    this.agentMemory = new Map();
   }
 
   async putWorkflow(w) { this.workflows.set(w.id, clone(w)); return clone(w); }
@@ -149,5 +151,23 @@ export class InMemoryStore {
   }
   async getUsage(userId, day) {
     return { ...(this.usage.get(userId + "|" + day) || { tokens: 0, costMicros: 0 }) };
+  }
+  async putAgent(a) { this.agents.set(a.id, clone(a)); return clone(a); }
+  async getAgent(id) { return clone(this.agents.get(id) || null); }
+  async listAgents() { return [...this.agents.values()].map(clone); }
+  async deleteAgent(id) {
+    this.agents.delete(id);
+    for (const [mid, m] of [...this.agentMemory.entries()]) if (m.agentId === id) this.agentMemory.delete(mid);
+  }
+  async putAgentMemory(e) { this.agentMemory.set(e.id, clone(e)); return clone(e); }
+  async getAgentMemory(id) { return clone(this.agentMemory.get(id) || null); }
+  async listAgentMemory({ scope, ownerId, agentId } = {}) {
+    return [...this.agentMemory.values()]
+      .filter((m) => (!scope || m.scope === scope) && (!ownerId || m.ownerId === ownerId) && (!agentId || m.agentId === agentId))
+      .map(clone);
+  }
+  async deleteAgentMemory(id) { this.agentMemory.delete(id); }
+  async clearAgentMemory(agentId) {
+    for (const [mid, m] of [...this.agentMemory.entries()]) if (m.agentId === agentId) this.agentMemory.delete(mid);
   }
 }

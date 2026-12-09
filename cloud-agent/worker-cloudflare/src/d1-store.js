@@ -245,4 +245,52 @@ export class D1Store {
     if (!r || !r.meta || r.meta.changes !== 1) return null;
     return next;
   }
+
+  /* --- Agents + scoped memory (Phase 5) --- */
+  _rowAgent(r) {
+    return r ? {
+      id: r.id, name: r.name, role: r.role, specialty: r.specialty, description: r.description || "",
+      providerId: r.provider_id, model: r.model || null, toolAllowlist: pj(r.tool_allowlist_json) || [],
+      budget: pj(r.budget_json) || {}, memoryScope: r.memory_scope, credentialId: r.credential_id || null,
+      enabled: !!r.enabled, createdAt: r.created_at, updatedAt: r.updated_at,
+    } : null;
+  }
+  async putAgent(a) {
+    await this.stmt(`INSERT INTO agents (id,name,role,specialty,description,provider_id,model,tool_allowlist_json,budget_json,memory_scope,credential_id,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name,role=excluded.role,specialty=excluded.specialty,description=excluded.description,provider_id=excluded.provider_id,model=excluded.model,tool_allowlist_json=excluded.tool_allowlist_json,budget_json=excluded.budget_json,memory_scope=excluded.memory_scope,credential_id=excluded.credential_id,enabled=excluded.enabled,updated_at=excluded.updated_at`,
+      a.id, a.name, a.role || a.specialty || "", a.specialty, a.description || "", a.providerId, a.model || null,
+      js(a.toolAllowlist || []), js(a.budget || {}), a.memoryScope || "task", a.credentialId || null,
+      b(a.enabled !== false), a.createdAt, a.updatedAt).run();
+    return this.getAgent(a.id);
+  }
+  async getAgent(id) { return this._rowAgent(await this.stmt(`SELECT * FROM agents WHERE id=?`, id).first()); }
+  async listAgents() {
+    const res = await this.stmt(`SELECT * FROM agents ORDER BY created_at`).all();
+    return (res.results || []).map((r) => this._rowAgent(r));
+  }
+  async deleteAgent(id) {
+    await this.stmt(`DELETE FROM agent_memory WHERE agent_id=?`, id).run();
+    await this.stmt(`DELETE FROM agents WHERE id=?`, id).run();
+  }
+  _rowMemory(r) {
+    return r ? { id: r.id, scope: r.scope, ownerId: r.owner_id, agentId: r.agent_id, key: r.key, value: pj(r.value_json), createdAt: r.created_at, updatedAt: r.updated_at } : null;
+  }
+  async putAgentMemory(e) {
+    await this.stmt(`INSERT INTO agent_memory (id,scope,owner_id,agent_id,key,value_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`,
+      e.id, e.scope, e.ownerId, e.agentId, e.key, js(e.value ?? null), e.createdAt, e.updatedAt).run();
+    return this.getAgentMemory(e.id);
+  }
+  async getAgentMemory(id) { return this._rowMemory(await this.stmt(`SELECT * FROM agent_memory WHERE id=?`, id).first()); }
+  async listAgentMemory({ scope, ownerId, agentId } = {}) {
+    const conds = [], args = [];
+    if (scope) { conds.push("scope=?"); args.push(scope); }
+    if (ownerId) { conds.push("owner_id=?"); args.push(ownerId); }
+    if (agentId) { conds.push("agent_id=?"); args.push(agentId); }
+    const where = conds.length ? " WHERE " + conds.join(" AND ") : "";
+    const res = await this.stmt(`SELECT * FROM agent_memory${where} ORDER BY updated_at`, ...args).all();
+    return (res.results || []).map((r) => this._rowMemory(r));
+  }
+  async deleteAgentMemory(id) { await this.stmt(`DELETE FROM agent_memory WHERE id=?`, id).run(); }
+  async clearAgentMemory(agentId) { await this.stmt(`DELETE FROM agent_memory WHERE agent_id=?`, agentId).run(); }
 }

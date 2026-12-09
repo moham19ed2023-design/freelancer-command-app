@@ -159,6 +159,35 @@ CREATE TABLE IF NOT EXISTS executions (
 CREATE INDEX IF NOT EXISTS idx_executions_workflow ON executions(workflow_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_executions_status ON executions(status, created_at);
 
+CREATE TABLE IF NOT EXISTS agents (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT '',
+  specialty TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  provider_id TEXT NOT NULL,
+  model TEXT,
+  tool_allowlist_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  budget_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  memory_scope TEXT NOT NULL DEFAULT 'task',
+  credential_id TEXT,
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_memory (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value_json JSONB,
+  created_at TIMESTAMPTZ NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_owner ON agent_memory(scope, owner_id, agent_id);
+
 -- RLS (owner-scoped; the worker uses service_role but must still scope
 -- every query by user_id — RLS is defense in depth, not the only guard):
 ALTER TABLE agent_tasks ENABLE ROW LEVEL SECURITY;

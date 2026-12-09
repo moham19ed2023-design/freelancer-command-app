@@ -35,6 +35,9 @@ export const CREDENTIAL_KINDS = ["ai", "mcp_oauth", "mcp_key"];
  *  getWorkflowVersion(workflowId, versionId) / listWorkflowVersions(workflowId) (newest first)
  *  putExecution(e) / getExecution(id) / listExecutions({workflowId, limit})
  *  updateExecutionIfVersion(id, expectedVersion, patch) -> updated|null (fencing, like tasks)
+ *  putAgent(a) / getAgent(id) / listAgents() / deleteAgent(id) (cascades agent memory)
+ *  putAgentMemory(e) / getAgentMemory(id) / listAgentMemory({scope,ownerId,agentId})
+ *  deleteAgentMemory(id) / clearAgentMemory(agentId)
  *
  * Crypto adapter interface (async):
  *  encrypt(plaintextUtf8, keyVersion) -> { nonceB64, ciphertextB64 }

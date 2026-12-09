@@ -286,7 +286,7 @@
     return {
       tasks: [], approvals: [], audit: [], credentials: [], bridges: [],
       toolPermissions: [], discoveries: {}, schedules: [], usage: {},
-      workflows: [], versions: [], executions: [],
+      workflows: [], versions: [], executions: [], agents: [], agentMemory: [],
     };
   }
   function createLocalStore(storage, key = "fcw1") {
@@ -419,6 +419,36 @@
         if (!cur || cur.version !== expectedVersion) return null;
         Object.assign(cur, patch, { version: cur.version + 1, updatedAt: patch.updatedAt || cur.updatedAt });
         save(db); return clone(cur);
+      },
+      async putAgent(a) {
+        const db = load(); const i = db.agents.findIndex((x) => x.id === a.id);
+        if (i >= 0) db.agents[i] = clone(a); else db.agents.push(clone(a));
+        save(db); return clone(a);
+      },
+      async getAgent(id) { return clone(byId(load().agents || [], id)); },
+      async listAgents() { return clone(load().agents || []); },
+      async deleteAgent(id) {
+        const db = load();
+        db.agents = db.agents.filter((x) => x.id !== id);
+        db.agentMemory = (db.agentMemory || []).filter((m) => m.agentId !== id);
+        save(db);
+      },
+      async putAgentMemory(e) {
+        const db = load(); db.agentMemory = db.agentMemory || [];
+        const i = db.agentMemory.findIndex((x) => x.id === e.id);
+        if (i >= 0) db.agentMemory[i] = clone(e); else db.agentMemory.push(clone(e));
+        save(db); return clone(e);
+      },
+      async getAgentMemory(id) { return clone(byId(load().agentMemory || [], id)); },
+      async listAgentMemory({ scope, ownerId, agentId } = {}) {
+        return clone((load().agentMemory || []).filter((m) =>
+          (!scope || m.scope === scope) && (!ownerId || m.ownerId === ownerId) && (!agentId || m.agentId === agentId)));
+      },
+      async deleteAgentMemory(id) {
+        const db = load(); db.agentMemory = (db.agentMemory || []).filter((m) => m.id !== id); save(db);
+      },
+      async clearAgentMemory(agentId) {
+        const db = load(); db.agentMemory = (db.agentMemory || []).filter((m) => m.agentId !== agentId); save(db);
       },
     };
     return store;

@@ -43,11 +43,45 @@ export function findStartNode(graph) {
   return starts[0] || triggers[0] || (graph.nodes || [])[0] || null;
 }
 
-export function createWorkflowEngine({ store, taskService, hashFn, now = () => new Date().toISOString(), nodeRegistry = null, financeHost = null, notifySenders = {}, pollTransportFactory = null }) {
+export function createWorkflowEngine({ store, taskService, hashFn, now = () => new Date().toISOString(), nodeRegistry = null, financeHost = null, notifySenders = {}, pollTransportFactory = null, agentRuntime = null, agentSupervisor = null }) {
   if (!store || !taskService || typeof hashFn !== "function") throw new Error("engine requires store, taskService and hashFn");
   const workflows = createWorkflowService({ store, hashFn, now });
   const registry = nodeRegistry || createNodeRegistry();
   registerBuiltinNodes(registry, { financeHost, notifySenders, pollTransportFactory });
+  if (agentRuntime) {
+    registry.registerIfAbsent("agent.run", {
+      description: "Run a specialist agent with the current item as context.",
+      riskClass: "draft", ports: ["main", "error"],
+      parameters: {
+        agentIdExpression: { type: "string", required: true },
+        contextExpression: { type: "string" },
+      },
+      handler: async ({ item, node, evaluate }) => {
+        const agentId = evaluate(node.parameters.agentIdExpression);
+        const context = node.parameters.contextExpression ? evaluate(node.parameters.contextExpression) : item.json;
+        const res = await agentRuntime.runAgent({ agentId, context: (context && typeof context === "object") ? context : { value: context } });
+        if (res.status === "needs_approval") { const e = new Error("agent needs approval: " + res.toolName); e.code = "agent_needs_approval"; throw e; }
+        if (res.status !== "succeeded") { const e = new Error("agent failed: " + res.status); e.code = "agent_failed"; throw e; }
+        item.json = { ...item.json, agentResult: { agentId, status: res.status, text: res.text, usage: res.usage } };
+        return { item, port: "main" };
+      },
+    });
+  }
+  if (agentSupervisor) {
+    registry.registerIfAbsent("agent.supervisor", {
+      description: "Run the supervisor: plan, delegate to specialists, synthesize.",
+      riskClass: "draft", ports: ["main", "error"],
+      parameters: { requestExpression: { type: "string", required: true } },
+      handler: async ({ item, node, evaluate }) => {
+        const request = String(evaluate(node.parameters.requestExpression) || "");
+        const res = await agentSupervisor.planAndDelegate({ request });
+        if (res.status === "needs_approval") { const e = new Error("supervisor needs approval"); e.code = "agent_needs_approval"; throw e; }
+        if (res.status !== "succeeded") { const e = new Error("supervisor failed: " + res.status); e.code = "agent_failed"; throw e; }
+        item.json = { ...item.json, supervisorResult: { status: res.status, text: res.text, assignments: res.assignments.map((a) => a.agentId) } };
+        return { item, port: "main" };
+      },
+    });
+  }
   const isoNow = () => now();
 
   function scopeFor(state) {

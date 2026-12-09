@@ -13,6 +13,8 @@ import { validateWorkflow, IntegrityError } from "../../core/workflows.js";
 import { stableStringify } from "../../core/util.js";
 import { D1Store } from "./d1-store.js";
 import { secureCompare } from "../../core/nodes-builtin.js";
+import { createAgentRegistry, createAgentRuntime, createSupervisor } from "../../core/agents.js";
+import { createOpenAiCompatibleProvider, createProviderRegistry } from "../../core/providers.js";
 
 export const WORKER_VERSION = "phase4-cloudflare-v1";
 
@@ -56,13 +58,23 @@ export function createCore(env = {}) {
   const vault = env.MASTER_KEY_B64 ? createVault({ store, cryptoAdapter: createWebCryptoAdapter(env.MASTER_KEY_B64) }) : null;
   const policy = createPolicy({ hashFn: sha256Hex });
   const tasks = createTaskService({ store });
-  const engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex });
+  const providers = createProviderRegistry();
+  providers.register("openai-compatible", createOpenAiCompatibleProvider({
+    fetchFn: (u, o) => fetch(u, o),
+  }));
+  const agentRegistry = createAgentRegistry({ store });
+  let engineRef = null;
+  const workflowServiceProxy = { createWorkflow: (args) => engineRef.workflows.createWorkflow(args) };
+  const agentRuntime = createAgentRuntime({ store, registry: agentRegistry, policy, vault, providers, workflowService: workflowServiceProxy });
+  const agentSupervisor = createSupervisor({ runtime: agentRuntime, registry: agentRegistry, store });
+  const engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, agentRuntime, agentSupervisor });
+  engineRef = engine;
   const gateway = createMcpGateway({
     store, vault, policy,
     transportFactory: () => { throw new Error("mcp transport is wired in the MCP runtime phase"); },
     resolver: async () => [{ address: "93.184.216.34", ttl: 300 }],
   });
-  return { store, vault, policy, tasks, engine, gateway };
+  return { store, vault, policy, tasks, engine, gateway, agentRegistry, agentRuntime, agentSupervisor, providers };
 }
 
 function json(data, status = 200) {

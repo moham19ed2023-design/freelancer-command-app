@@ -146,3 +146,34 @@ CREATE TABLE IF NOT EXISTS executions (
 );
 CREATE INDEX IF NOT EXISTS idx_executions_workflow ON executions(workflow_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_executions_status ON executions(status, created_at);
+
+-- Agents + scoped memory (Phase 5). Values are application data in the
+-- user's own DB; secrets never belong in agent_memory (vault only).
+CREATE TABLE IF NOT EXISTS agents (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT '',
+  specialty TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  provider_id TEXT NOT NULL,
+  model TEXT,
+  tool_allowlist_json TEXT NOT NULL DEFAULT '[]',
+  budget_json TEXT NOT NULL DEFAULT '{}',
+  memory_scope TEXT NOT NULL DEFAULT 'task',
+  credential_id TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_memory (
+  id TEXT PRIMARY KEY,
+  scope TEXT NOT NULL,
+  owner_id TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value_json TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_owner ON agent_memory(scope, owner_id, agent_id);

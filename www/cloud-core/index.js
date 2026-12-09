@@ -16,3 +16,5 @@ export { createWorkflowService, validateWorkflow, ValidationError, IntegrityErro
 export { parseExpression, evaluateExpression, evalTemplate, isTruthy, ExpressionError, MAX_EXPRESSION_LENGTH } from "./expressions.js";
 export { createNodeRegistry, validateNodeParams, isPortAllowed, NodeParamError } from "./nodes-registry.js";
 export { registerBuiltinNodes, secureCompare } from "./nodes-builtin.js";
+export { createAgentRegistry, createAgentRuntime, createSupervisor, specialistDefinitions, AGENT_TOOL_CATALOG, agentToolSchemas, toolAllowed, ruleBasedAssignments } from "./agents.js";
+export { createMockProvider, createOpenAiCompatibleProvider, createProviderRegistry } from "./providers.js";
