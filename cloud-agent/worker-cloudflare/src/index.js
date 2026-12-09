@@ -22,6 +22,8 @@ import {
   createOAuthTokenRefresher, OAUTH_TOKEN_OWNER_KIND, OAUTH_PENDING_KIND,
 } from "../../core/mcp-oauth.js";
 import { fetchGuarded } from "../../core/ssrf.js";
+import { createNodeRegistry } from "../../core/nodes-registry.js";
+import { createPluginRegistry, samplePluginPackages, PluginError } from "../../core/plugins.js";
 
 export const WORKER_VERSION = "phase4-cloudflare-v1";
 
@@ -99,19 +101,29 @@ export function createCore(env = {}) {
     fetchFn: (u, o) => fetch(u, o),
   }));
   const agentRegistry = createAgentRegistry({ store });
+  // Test-only escape hatch (loopback SDK servers in Node tests). Never
+  // set in a real deployment: production stays https+public-DNS only.
+  const allowPrivate = env.ALLOW_PRIVATE_HOSTS_FOR_TEST === "1";
   const gateway = createMcpGateway({
     store, vault, policy,
     transportFactory: createSdkTransportFactory({ fetchFn: (u, o) => fetch(u, o) }),
     resolver: dnsResolvePublic,
+    allowPrivateHostsForTest: allowPrivate,
     tokenRefresher: vault ? createOAuthTokenRefresher({ vault, store, fetchFn: oauthGuardedFetch }) : null,
+  });
+  const nodeRegistry = createNodeRegistry();
+  const plugins = createPluginRegistry({
+    store, nodeRegistry, policy, vault, mcpGateway: gateway,
+    sha256HexFn: sha256Hex, fetchFn: (u, o) => fetch(u, o), resolver: dnsResolvePublic,
+    allowPrivateHostsForTest: allowPrivate,
   });
   let engineRef = null;
   const workflowServiceProxy = { createWorkflow: (args) => engineRef.workflows.createWorkflow(args) };
-  const agentRuntime = createAgentRuntime({ store, registry: agentRegistry, policy, vault, providers, workflowService: workflowServiceProxy, mcpGateway: gateway });
+  const agentRuntime = createAgentRuntime({ store, registry: agentRegistry, policy, vault, providers, workflowService: workflowServiceProxy, mcpGateway: gateway, pluginRegistry: plugins });
   const agentSupervisor = createSupervisor({ runtime: agentRuntime, registry: agentRegistry, store });
-  const engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, agentRuntime, agentSupervisor, mcpGateway: gateway });
+  const engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, agentRuntime, agentSupervisor, mcpGateway: gateway, nodeRegistry, pluginRegistry: plugins });
   engineRef = engine;
-  return { store, vault, policy, tasks, engine, gateway, agentRegistry, agentRuntime, agentSupervisor, providers };
+  return { store, vault, policy, tasks, engine, gateway, plugins, agentRegistry, agentRuntime, agentSupervisor, providers };
 }
 
 function json(data, status = 200) {
@@ -128,6 +140,7 @@ async function readBody(request) {
   try { return await request.json(); } catch { return {}; }
 }
 function errorResponse(e) {
+  if (e && e.name === "PluginError") return json({ error: e.code || "plugin_error", message: e.message, errors: e.errors || undefined }, 400);
   if (e && e.name === "NotFoundError") return json({ error: "not_found", message: e.message }, 404);
   if (e && e.name === "ValidationError") return json({ error: "validation_failed", errors: e.errors || [] }, 400);
   if (e && e.name === "IntegrityError") return json({ error: "integrity_error", message: e.message }, 400);
@@ -320,6 +333,62 @@ export default {
           return json({ ok: true, bridgeId });
         }
       }
+      if (seg[0] === "plugins") {
+        if (request.method === "GET" && seg.length === 1) {
+          return json({ plugins: await core.plugins.listInstalled(), repos: await core.plugins.listRepos() });
+        }
+        if (request.method === "GET" && seg[1] === "catalog") {
+          const q = String(url.searchParams.get("q") || "").toLowerCase();
+          const category = String(url.searchParams.get("category") || "").toLowerCase();
+          const entries = [];
+          for (const pkg of await samplePluginPackages(sha256Hex)) {
+            const m = pkg.manifest;
+            entries.push({
+              id: m.id, name: m.name, publisher: m.publisher, version: m.version,
+              kind: m.kind || "declarative", description: m.description || "", category: m.category || "general",
+              permissions: m.permissions || [], dependencies: m.dependencies || [], compatibility: m.compatibility || {},
+              signatureStatus: "integrity_only", manifest: m, signature: pkg.signature, source: "bundled",
+              installed: !!(await core.store.getPluginInstall(m.id)),
+            });
+          }
+          for (const repo of await core.plugins.listRepos()) {
+            try {
+              for (const e of await core.plugins.fetchRepoCatalog(repo.id)) entries.push({ ...e, source: "repo:" + repo.name });
+            } catch (e) { entries.push({ source: "repo:" + repo.name, error: String((e && e.message) || e) }); }
+          }
+          const filtered = entries.filter((e) => e.id && (!q || (e.id + " " + e.name + " " + e.description).toLowerCase().includes(q)) && (!category || String(e.category).toLowerCase() === category));
+          return json({ plugins: filtered });
+        }
+        if (request.method === "POST" && seg[1] === "install" && seg.length === 2) {
+          const body = await readBody(request);
+          const pkg = body.manifest ? body : { manifest: body };
+          return json(await core.plugins.install(pkg, { grantedPermissions: body.grantedPermissions || null }), 201);
+        }
+        if (seg[1] === "repos") {
+          if (request.method === "GET" && seg.length === 2) return json({ repos: await core.plugins.listRepos() });
+          if (request.method === "POST" && seg.length === 2) {
+            const body = await readBody(request);
+            return json(await core.plugins.addRepo(body), 201);
+          }
+          if (request.method === "DELETE" && seg[2]) return json(await core.plugins.removeRepo(seg[2]));
+          if (request.method === "GET" && seg[2] && seg[3] === "catalog") return json({ plugins: await core.plugins.fetchRepoCatalog(seg[2]) });
+        }
+        if (seg[1] && seg[1] !== "catalog" && seg[1] !== "install" && seg[1] !== "repos") {
+          const pluginId = seg[1];
+          if (request.method === "GET" && seg.length === 2) {
+            const rec = await core.plugins.getInstall(pluginId);
+            if (!rec) return json({ error: "not_found" }, 404);
+            return json(rec);
+          }
+          if (request.method === "DELETE" && seg.length === 2) return json(await core.plugins.uninstall(pluginId));
+          if (request.method === "POST" && seg[2] === "enable") return json(await core.plugins.setEnabled(pluginId, true));
+          if (request.method === "POST" && seg[2] === "disable") return json(await core.plugins.setEnabled(pluginId, false));
+          if (request.method === "POST" && seg[2] === "update") {
+            const body = await readBody(request);
+            return json(await core.plugins.update(pluginId, body.manifest ? body : { manifest: body }));
+          }
+        }
+      }
       if (request.method === "POST" && seg[0] === "sync" && seg[1] === "import") {
         return handleSyncImport(core, await readBody(request));
       }
@@ -364,6 +433,15 @@ export default {
 
   async scheduled(_event, env) {
     const core = createCore(env);
+    // Discovery TTL refresh (Phase 7): keep bridge tool caches fresh
+    // without refetching on every cron tick.
+    try {
+      for (const bridge of await core.store.listBridges()) {
+        if (bridge.enabled) await core.gateway.refreshDiscoveryIfStale(bridge.id, { maxAgeMs: 15 * 60 * 1000 });
+      }
+    } catch (e) {
+      try { await appendAudit(core.store, { actor: "system", action: "discovery.refresh_failed", detail: { error: String((e && e.message) || e) } }); } catch { /* ignore */ }
+    }
     const made = await core.tasks.materializeSchedules();
     for (const task of made) {
       try {

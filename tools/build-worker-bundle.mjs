@@ -26,6 +26,7 @@ const FILES = [
   "cloud-agent/core/nodes-builtin.js",
   "cloud-agent/core/mcp-gateway.js",
   "cloud-agent/core/mcp-oauth.js",
+  "cloud-agent/core/plugins.js",
   "cloud-agent/core/providers.js",
   "cloud-agent/core/agents.js",
   "cloud-agent/core/engine.js",

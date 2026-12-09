@@ -177,3 +177,31 @@ CREATE TABLE IF NOT EXISTS agent_memory (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_memory_owner ON agent_memory(scope, owner_id, agent_id);
+
+-- Plugins (Phase 7). Installs persist so enabled plugin nodes can be
+-- re-registered after a restart. Plugin credentials live in the
+-- credentials table with owner_kind='plugin' (vault-encrypted).
+CREATE TABLE IF NOT EXISTS plugin_installs (
+  id TEXT PRIMARY KEY,
+  manifest_json TEXT NOT NULL,
+  version TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  permissions_json TEXT NOT NULL DEFAULT '[]',
+  signature_status TEXT NOT NULL DEFAULT 'unsigned',
+  signer TEXT,
+  status TEXT NOT NULL DEFAULT 'installed',
+  bridge_ids_json TEXT NOT NULL DEFAULT '[]',
+  node_types_json TEXT NOT NULL DEFAULT '[]',
+  history_json TEXT NOT NULL DEFAULT '[]',
+  installed_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS plugin_repos (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  trust_tier TEXT NOT NULL DEFAULT 'L0_unverified',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
