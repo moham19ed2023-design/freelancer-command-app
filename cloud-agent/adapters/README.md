@@ -20,3 +20,8 @@ Phase-0 verification: the contract test suite (cloud-agent/tests)
 runs against `InMemoryStore`; `D1Store` is exercised against a scripted
 fake D1 binding (insert/get/fencing paths). Live D1/Postgres execution
 is a Phase-1/4 rehearsal item, not a Phase-0 claim.
+
+Phase-1 note: workflow/version/execution repositories were added to the
+interface with **Memory-only** implementations so far. `D1Store` and the
+Postgres schema gain those tables/methods with the cloud-binding phase;
+until then the interface-parity test covers only the Phase-0 method set.
