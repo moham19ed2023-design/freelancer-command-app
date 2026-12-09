@@ -25,6 +25,7 @@ const FILES = [
   "cloud-agent/core/nodes-registry.js",
   "cloud-agent/core/nodes-builtin.js",
   "cloud-agent/core/mcp-gateway.js",
+  "cloud-agent/core/mcp-oauth.js",
   "cloud-agent/core/providers.js",
   "cloud-agent/core/agents.js",
   "cloud-agent/core/engine.js",
@@ -38,6 +39,12 @@ function transform(code, isWorkerIndex) {
   out = out.replace(/^export\s+default\s*\{/gm, "const __workerDefault = {");
   out = out.replace(/^export\s+(function|class|const|let|var)\s+/gm, "$1 ");
   out = out.replace(/^export\s*\{[^}]*\};?\s*$/gm, "");
+  if (isWorkerIndex) {
+    // The SDK transport is not concatenated (it needs a real bundler);
+    // the single-file bundle fails loudly if MCP calls are attempted.
+    out = out.replace(/createSdkTransportFactory\(/g, "createSdkTransportFactoryStub(");
+    out = "const createSdkTransportFactoryStub = () => () => { throw new Error('sdk transport requires bundled deployment (wrangler)'); };\n" + out;
+  }
   return out;
 }
 

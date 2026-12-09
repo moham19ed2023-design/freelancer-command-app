@@ -15,6 +15,13 @@ import { D1Store } from "./d1-store.js";
 import { secureCompare } from "../../core/nodes-builtin.js";
 import { createAgentRegistry, createAgentRuntime, createSupervisor } from "../../core/agents.js";
 import { createOpenAiCompatibleProvider, createProviderRegistry } from "../../core/providers.js";
+import { createSdkTransportFactory } from "../../core/mcp-transport-sdk.js";
+import {
+  discoverProtectedResource, discoverAuthorizationServer, generatePkce,
+  buildAuthorizationRequest, registerDynamicClient, exchangeAuthorizationCode,
+  createOAuthTokenRefresher, OAUTH_TOKEN_OWNER_KIND, OAUTH_PENDING_KIND,
+} from "../../core/mcp-oauth.js";
+import { fetchGuarded } from "../../core/ssrf.js";
 
 export const WORKER_VERSION = "phase4-cloudflare-v1";
 
@@ -53,6 +60,35 @@ export function createWebCryptoAdapter(masterKeyB64) {
   };
 }
 
+async function dnsResolvePublic(hostname) {
+  const out = [];
+  for (const type of ["A", "AAAA"]) {
+    try {
+      const r = await fetch("https://cloudflare-dns.com/dns-query?name=" + encodeURIComponent(hostname) + "&type=" + type, { headers: { accept: "application/dns-json" } });
+      if (!r.ok) continue;
+      const d = await r.json();
+      for (const a of (d.Answer || [])) if (a.type === 1 || a.type === 28) out.push({ address: a.data, ttl: a.TTL });
+    } catch { /* treat as no answer; caller fails closed */ }
+  }
+  return out;
+}
+function oauthGuardedFetch(url, init = {}) {
+  return fetchGuarded(url, {
+    resolver: dnsResolvePublic,
+    fetchFn: (u, o) => fetch(u, o),
+    headers: init.headers || {},
+    method: init.method || "GET",
+    body: init.body,
+  });
+}
+function randomB64Url(bytes = 32) {
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  let s = "";
+  for (const b of buf) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 export function createCore(env = {}) {
   const store = env.DB ? new D1Store(env.DB) : (env.MEMORY_STORE || new InMemoryStore());
   const vault = env.MASTER_KEY_B64 ? createVault({ store, cryptoAdapter: createWebCryptoAdapter(env.MASTER_KEY_B64) }) : null;
@@ -71,8 +107,9 @@ export function createCore(env = {}) {
   engineRef = engine;
   const gateway = createMcpGateway({
     store, vault, policy,
-    transportFactory: () => { throw new Error("mcp transport is wired in the MCP runtime phase"); },
-    resolver: async () => [{ address: "93.184.216.34", ttl: 300 }],
+    transportFactory: createSdkTransportFactory({ fetchFn: (u, o) => fetch(u, o) }),
+    resolver: dnsResolvePublic,
+    tokenRefresher: vault ? createOAuthTokenRefresher({ vault, store, fetchFn: oauthGuardedFetch }) : null,
   });
   return { store, vault, policy, tasks, engine, gateway, agentRegistry, agentRuntime, agentSupervisor, providers };
 }
@@ -146,7 +183,11 @@ export default {
     if (seg.length === 1 && seg[0] === "health") {
       return json({ ok: true, adapter: "cloudflare", version: WORKER_VERSION });
     }
-    if (!(await authorized(request, env))) return json({ error: "unauthorized" }, 401);
+    // OAuth callback is reached by a browser redirect (no install
+    // token); its protection is the unguessable state + PKCE verifier
+    // vaulted at /start time. Every other route requires the token.
+    const isOAuthCallback = seg[0] === "bridges" && seg[2] === "oauth" && seg[3] === "callback" && request.method === "GET";
+    if (!isOAuthCallback && !(await authorized(request, env))) return json({ error: "unauthorized" }, 401);
     const core = createCore(env);
     try {
       if (request.method === "POST" && seg[0] === "workflows" && seg.length === 1) {
@@ -219,6 +260,65 @@ export default {
         const task = await core.store.getTask(seg[1]);
         if (!task) return json({ error: "not_found" }, 404);
         return json(task);
+      }
+      if (seg[0] === "bridges" && seg[1] && seg[2] === "oauth") {
+        const bridgeId = seg[1];
+        const bridge = await core.store.getBridge(bridgeId);
+        if (!bridge) return json({ error: "not_found" }, 404);
+        if (!core.vault) return json({ error: "vault_not_configured" }, 500);
+        if (seg[3] === "start" && request.method === "POST") {
+          const body = await readBody(request);
+          const discovery = await discoverProtectedResource(bridge.url, { fetchFn: oauthGuardedFetch });
+          if (!discovery.authorizationServers.length) return json({ error: "oauth_discovery_failed" }, 400);
+          const meta = await discoverAuthorizationServer(discovery.authorizationServers[0], { fetchFn: oauthGuardedFetch });
+          const redirectUri = url.origin + "/bridges/" + bridgeId + "/oauth/callback";
+          let clientId = body.clientId || bridge.oauthClientId || null;
+          let clientSecret = body.clientSecret || null;
+          if (!clientId) {
+            if (!meta.registration_endpoint) return json({ error: "manual_client_required" }, 400);
+            const reg = await registerDynamicClient({ metadata: meta, redirectUris: [redirectUri], fetchFn: oauthGuardedFetch });
+            clientId = reg.clientId;
+            clientSecret = reg.clientSecret;
+          }
+          const pkce = await generatePkce();
+          const state = randomB64Url(16);
+          await core.vault.put(OAUTH_PENDING_KIND, bridgeId, "pending", JSON.stringify({
+            verifier: pkce.codeVerifier, state, clientId, clientSecret,
+            resource: discovery.resource, issuer: meta.issuer || discovery.authorizationServers[0], redirectUri,
+          }));
+          const authorizeUrl = buildAuthorizationRequest({
+            metadata: meta, resource: discovery.resource, clientId, redirectUri,
+            scopes: discovery.scopesSupported || meta.scopes_supported || [],
+            state, codeChallenge: pkce.codeChallenge,
+          });
+          return json({ authorizeUrl, state, clientId });
+        }
+        if (seg[3] === "callback" && request.method === "GET") {
+          const code = url.searchParams.get("code");
+          const state = url.searchParams.get("state");
+          if (!code || !state) return json({ error: "callback_params_missing" }, 400);
+          const pendings = await core.vault.listMasked(OAUTH_PENDING_KIND, bridgeId);
+          const latest = pendings[pendings.length - 1];
+          if (!latest) return json({ error: "no_pending_oauth" }, 400);
+          const pending = JSON.parse(await core.vault.getPlaintext(latest.id, OAUTH_PENDING_KIND, bridgeId));
+          if (pending.state !== state) return json({ error: "state_mismatch" }, 400);
+          const meta = await discoverAuthorizationServer(pending.issuer, { fetchFn: oauthGuardedFetch });
+          const tokens = await exchangeAuthorizationCode({
+            metadata: meta, clientId: pending.clientId, clientSecret: pending.clientSecret,
+            code, codeVerifier: pending.verifier, redirectUri: pending.redirectUri,
+            resource: pending.resource, fetchFn: oauthGuardedFetch,
+          });
+          const cred = await core.vault.put(OAUTH_TOKEN_OWNER_KIND, bridgeId, "oauth tokens", JSON.stringify({
+            accessToken: tokens.access_token,
+            refreshToken: tokens.refresh_token || null,
+            expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000).toISOString() : null,
+            clientId: pending.clientId, clientSecret: pending.clientSecret,
+            resource: pending.resource, issuer: pending.issuer, scope: tokens.scope || null,
+          }));
+          await core.vault.remove(latest.id, OAUTH_PENDING_KIND, bridgeId);
+          await core.store.putBridge({ ...bridge, authKind: "oauth", credentialId: cred.id, status: "discovered" });
+          return json({ ok: true, bridgeId });
+        }
       }
       if (request.method === "POST" && seg[0] === "sync" && seg[1] === "import") {
         return handleSyncImport(core, await readBody(request));

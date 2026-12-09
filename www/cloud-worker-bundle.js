@@ -489,13 +489,17 @@ export async function assertHostPublic(hostname, resolver) {
  * fetchFn(url, {headers, redirect:"manual"}) -> {status, headers:{get(name)}, text()}
  * Authorization is stripped whenever a redirect changes origin.
  */
-export async function fetchGuarded(urlString, { resolver, fetchFn, headers = {}, maxRedirects = 3 } = {}) {
+export async function fetchGuarded(urlString, { resolver, fetchFn, headers = {}, maxRedirects = 3, method = "GET", body = undefined } = {}) {
   if (typeof fetchFn !== "function") throw new SsrfError("no fetch function configured");
   let current = validateBridgeUrl(urlString);
   let currentHeaders = { ...headers };
+  let currentMethod = method;
+  let currentBody = body;
   for (let hop = 0; hop <= maxRedirects; hop++) {
     await assertHostPublic(current.hostname, resolver);
-    const res = await fetchFn(current.toString(), { headers: currentHeaders, redirect: "manual" });
+    const init = { headers: currentHeaders, redirect: "manual", method: currentMethod };
+    if (currentBody !== undefined) init.body = currentBody;
+    const res = await fetchFn(current.toString(), init);
     const status = res.status;
     const isRedirect = status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
     if (!isRedirect) return res;
@@ -506,6 +510,13 @@ export async function fetchGuarded(urlString, { resolver, fetchFn, headers = {},
     if (next.origin !== current.origin) {
       const { authorization: _a, Authorization: _A, ...rest } = currentHeaders;
       currentHeaders = rest;
+    }
+    if (status === 303 || ((status === 301 || status === 302) && currentMethod !== "GET" && currentMethod !== "HEAD")) {
+      currentMethod = "GET";
+      currentBody = undefined;
+      for (const k of Object.keys(currentHeaders)) {
+        if (/^content-(type|length)$/i.test(k)) delete currentHeaders[k];
+      }
     }
     current = next;
   }
@@ -1460,7 +1471,7 @@ function registerBuiltinNodes(registry, deps = {}) {
 
 const MAX_TOOL_OUTPUT_CHARS = 20000;
 
-function createMcpGateway({ store, vault = null, policy, transportFactory, resolver, now = () => new Date().toISOString() }) {
+function createMcpGateway({ store, vault = null, policy, transportFactory, resolver, now = () => new Date().toISOString(), tokenRefresher = null, allowPrivateHostsForTest = false }) {
   if (typeof transportFactory !== "function") throw new Error("gateway requires a transportFactory");
   async function getBridgeOrThrow(bridgeId) {
     const b = await store.getBridge(bridgeId);
@@ -1469,17 +1480,32 @@ function createMcpGateway({ store, vault = null, policy, transportFactory, resol
   }
   async function bridgeSecret(bridge) {
     if (!bridge.credentialId || !vault) return null;
-    try { return await vault.getPlaintext(bridge.credentialId, "mcp", bridge.id); }
-    catch { return null; }
+    if (bridge.authKind === "oauth" && tokenRefresher) {
+      try { return await tokenRefresher(bridge); } catch { return null; }
+    }
+    const kind = bridge.authKind === "oauth" ? "mcp_oauth" : "mcp";
+    try {
+      const plain = await vault.getPlaintext(bridge.credentialId, kind, bridge.id);
+      if (bridge.authKind === "oauth") {
+        try { const parsed = JSON.parse(plain); return parsed && parsed.accessToken ? parsed.accessToken : null; }
+        catch { return null; }
+      }
+      return plain;
+    } catch { return null; }
+  }
+  async function assertEgress(bridge) {
+    if (allowPrivateHostsForTest) return; // tests only (loopback SDK servers)
+    await assertHostPublic(new URL(bridge.url).hostname, resolver);
   }
 
-  return {
+  const gateway = {
     async registerBridge({ name, url, trustTier = "L0_unverified", authKind = "none", credentialId = null }) {
-      const parsed = validateBridgeUrl(url);
+      const parsed = allowPrivateHostsForTest ? new URL(String(url)) : validateBridgeUrl(url);
       const bridge = {
         id: newId("bridge"), name: String(name || parsed.hostname), url: parsed.toString(),
         trustTier, authKind, credentialId: credentialId || null,
-        enabled: true, status: "pending_test", createdAt: now(), updatedAt: now(),
+        enabled: true, status: "pending_test", lastTestAt: null, lastError: null,
+        createdAt: now(), updatedAt: now(),
       };
       await store.putBridge(bridge);
       await appendAudit(store, { actor: "user", action: "bridge.registered", bridgeId: bridge.id, detail: { name: bridge.name, trustTier } }, { now });
@@ -1488,13 +1514,18 @@ function createMcpGateway({ store, vault = null, policy, transportFactory, resol
 
     async discover(bridgeId) {
       const bridge = await getBridgeOrThrow(bridgeId);
-      await assertHostPublic(new URL(bridge.url).hostname, resolver);
+      await assertEgress(bridge);
       const secret = await bridgeSecret(bridge);
       const transport = transportFactory(bridge, { credential: secret });
-      const init = await transport.initialize();
-      const [tools, resources, prompts] = await Promise.all([
-        transport.listTools(), transport.listResources(), transport.listPrompts(),
-      ]);
+      let init, tools, resources, prompts;
+      try {
+        init = await transport.initialize();
+        [tools, resources, prompts] = await Promise.all([
+          transport.listTools(), transport.listResources(), transport.listPrompts(),
+        ]);
+      } finally {
+        if (transport.close) { try { await transport.close(); } catch { /* ignore */ } }
+      }
       const discovery = {
         bridgeId, protocolVersion: init.protocolVersion, capabilities: init.capabilities,
         serverInfo: init.serverInfo, tools, resources, prompts, fetchedAt: now(),
@@ -1509,7 +1540,7 @@ function createMcpGateway({ store, vault = null, policy, transportFactory, resol
           });
         }
       }
-      await store.putBridge({ ...bridge, status: "discovered", updatedAt: now() });
+      await store.putBridge({ ...bridge, status: "discovered", lastTestAt: now(), lastError: null, updatedAt: now() });
       await appendAudit(store, { actor: "system", action: "bridge.discovered", bridgeId, detail: { toolCount: tools.length, resourceCount: resources.length, protocolVersion: init.protocolVersion } }, { now });
       return discovery;
     },
@@ -1569,10 +1600,11 @@ function createMcpGateway({ store, vault = null, policy, transportFactory, resol
       if (policyResult.decision === "needs_approval") {
         return { status: "needs_approval", reason: policyResult.reason, payloadHash: policyResult.payloadHash, riskClass: perm.riskClass };
       }
-      await assertHostPublic(new URL(bridge.url).hostname, resolver);
+      await assertEgress(bridge);
       const secret = await bridgeSecret(bridge);
       const transport = transportFactory(bridge, { credential: secret });
       const result = await transport.callTool(toolName, args);
+      if (transport.close) { try { await transport.close(); } catch { /* ignore */ } }
       const rawText = (result.content || []).map((c) => (c && c.type === "text" ? c.text : "")).join("");
       const truncated = rawText.length > MAX_TOOL_OUTPUT_CHARS;
       const capped = truncated ? rawText.slice(0, MAX_TOOL_OUTPUT_CHARS) : rawText;
@@ -1580,6 +1612,250 @@ function createMcpGateway({ store, vault = null, policy, transportFactory, resol
       await appendAudit(store, { actor: ctx.actor || "agent", action: "tool.called", bridgeId, detail: { toolName, truncated, outputChars: rawText.length } }, { now, secrets: [secret] });
       return { status: "ok", text, truncated, rawLength: rawText.length, isError: !!result.isError };
     },
+
+    async testConnection(bridgeId) {
+      const bridge = await getBridgeOrThrow(bridgeId);
+      try {
+        const discovery = await gateway.discover(bridgeId);
+        return {
+          ok: true, bridgeId, protocolVersion: discovery.protocolVersion,
+          toolCount: discovery.tools.length, resourceCount: discovery.resources.length,
+          promptCount: discovery.prompts.length, serverInfo: discovery.serverInfo,
+        };
+      } catch (e) {
+        const message = String((e && e.message) || e);
+        try {
+          const cur = await getBridgeOrThrow(bridgeId);
+          await store.putBridge({ ...cur, status: "error", lastTestAt: now(), lastError: message, updatedAt: now() });
+        } catch { /* keep original error */ }
+        await appendAudit(store, { actor: "user", action: "bridge.test_failed", bridgeId, detail: { error: message } }, { now });
+        return { ok: false, bridgeId, error: message };
+      }
+    },
+  };
+  return gateway;
+}
+
+// ===== cloud-agent/core/mcp-oauth.js =====
+// MCP OAuth support per the current MCP authorization specification:
+// protected-resource discovery (RFC 9728 via WWW-Authenticate or the
+// .well-known URI), authorization-server metadata discovery (RFC 8414 /
+// OIDC), PKCE S256 (mandatory), RFC 8707 resource indicators in both
+// authorize and token requests, and dynamic client registration
+// (RFC 7591) when the AS advertises it. All HTTP goes through the
+// caller-supplied guarded fetch (SSRF-checked in production wiring).
+
+
+const OAUTH_TOKEN_OWNER_KIND = "mcp_oauth";
+const OAUTH_PENDING_KIND = "mcp_oauth_pending";
+
+function b64url(bytes) {
+  let s = "";
+  const buf = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  for (const b of buf) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function defaultRandomBytes(n) {
+  const buf = new Uint8Array(n);
+  (globalThis.crypto && globalThis.crypto.getRandomValues
+    ? globalThis.crypto.getRandomValues(buf)
+    : null);
+  if (!buf.some((x) => x !== 0)) {
+    // Node-only fallback path is exercised via injected randomBytesFn in tests.
+    throw new Error("secure random unavailable");
+  }
+  return buf;
+}
+async function sha256Bytes(text) {
+  if (!globalThis.crypto || !globalThis.crypto.subtle) throw new Error("sha256 unavailable (WebCrypto required)");
+  const d = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return new Uint8Array(d);
+}
+
+async function fetchJson(fetchFn, url, init = {}) {
+  validateBridgeUrl(url);
+  const res = await fetchFn(url, init);
+  const data = res && typeof res.json === "function" ? await res.json().catch(() => null) : null;
+  return { res, data };
+}
+
+export async function discoverProtectedResource(mcpUrl, { fetchFn } = {}) {
+  if (typeof fetchFn !== "function") throw new Error("oauth discovery requires fetchFn");
+  const target = validateBridgeUrl(mcpUrl);
+  // 1) Probe the endpoint: a 401 WWW-Authenticate may point at metadata.
+  try {
+    const probe = await fetchFn(target.toString(), { method: "GET", headers: { accept: "application/json" } });
+    if (probe && probe.status === 401 && probe.headers && typeof probe.headers.get === "function") {
+      const header = probe.headers.get("www-authenticate") || "";
+      const m = header.match(/resource_metadata="([^"]+)"/i);
+      if (m) {
+        const { res, data } = await fetchJson(fetchFn, m[1], { method: "GET" });
+        if (res.ok && data) {
+          return {
+            resource: data.resource || target.toString(),
+            authorizationServers: data.authorization_servers || [],
+            scopesSupported: data.scopes_supported || [],
+            via: "www-authenticate",
+          };
+        }
+      }
+    }
+  } catch { /* fall through to well-known discovery */ }
+  // 2) Well-known locations (endpoint-path form, then root form).
+  const candidates = [];
+  if (target.pathname && target.pathname !== "/") {
+    candidates.push(target.origin + "/.well-known/oauth-protected-resource" + target.pathname);
+  }
+  candidates.push(target.origin + "/.well-known/oauth-protected-resource");
+  for (const url of candidates) {
+    try {
+      const { res, data } = await fetchJson(fetchFn, url, { method: "GET" });
+      if (res.ok && data && (data.authorization_servers || data.resource)) {
+        return {
+          resource: data.resource || target.toString(),
+          authorizationServers: data.authorization_servers || [],
+          scopesSupported: data.scopes_supported || [],
+          via: "well-known",
+        };
+      }
+    } catch { /* try next candidate */ }
+  }
+  return { resource: target.toString(), authorizationServers: [], scopesSupported: [], via: "none" };
+}
+
+export async function discoverAuthorizationServer(issuer, { fetchFn } = {}) {
+  if (typeof fetchFn !== "function") throw new Error("oauth discovery requires fetchFn");
+  const iss = validateBridgeUrl(issuer);
+  const suffix = iss.pathname && iss.pathname !== "/" ? iss.pathname : "";
+  const candidates = [
+    iss.origin + "/.well-known/openid-configuration" + suffix,
+    iss.origin + "/.well-known/oauth-authorization-server" + suffix,
+  ];
+  for (const url of candidates) {
+    try {
+      const { res, data } = await fetchJson(fetchFn, url, { method: "GET" });
+      if (res.ok && data && data.authorization_endpoint && data.token_endpoint) {
+        return { ...data, issuer: data.issuer || issuer };
+      }
+    } catch { /* try next candidate */ }
+  }
+  throw new Error("oauth_discovery_failed: no authorization server metadata at " + issuer);
+}
+
+export async function generatePkce({ randomBytesFn = defaultRandomBytes } = {}) {
+  const codeVerifier = b64url(randomBytesFn(32));
+  const challenge = b64url(await sha256Bytes(codeVerifier));
+  return { codeVerifier, codeChallenge: challenge, method: "S256" };
+}
+
+function buildAuthorizationRequest({ metadata, resource, clientId, redirectUri, scopes = [], state, codeChallenge }) {
+  if (!metadata || !metadata.authorization_endpoint) throw new Error("oauth metadata missing authorization_endpoint");
+  if (!codeChallenge) throw new Error("pkce_required: code_challenge is mandatory");
+  const url = new URL(metadata.authorization_endpoint);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("redirect_uri", redirectUri);
+  if (resource) url.searchParams.set("resource", resource);
+  if (scopes && scopes.length) url.searchParams.set("scope", scopes.join(" "));
+  url.searchParams.set("state", state);
+  url.searchParams.set("code_challenge", codeChallenge);
+  url.searchParams.set("code_challenge_method", "S256");
+  return url.toString();
+}
+
+async function postTokenRequest(metadata, params, { clientId, clientSecret, fetchFn }) {
+  if (!metadata || !metadata.token_endpoint) throw new Error("oauth metadata missing token_endpoint");
+  validateBridgeUrl(metadata.token_endpoint);
+  const headers = { "content-type": "application/x-www-form-urlencoded" };
+  const form = new URLSearchParams(params);
+  if (clientSecret) {
+    headers.authorization = "Basic " + btoa(clientId + ":" + clientSecret);
+  } else {
+    form.set("client_id", clientId);
+  }
+  const res = await fetchFn(metadata.token_endpoint, { method: "POST", headers, body: form.toString() });
+  const data = res && typeof res.json === "function" ? await res.json().catch(() => null) : null;
+  if (!res.ok || !data || !data.access_token) {
+    const err = new Error("oauth_token_error " + (res && res.status) + ": " + String((data && (data.error || data.message)) || "no access_token"));
+    err.code = "oauth_token_error";
+    throw err;
+  }
+  return data;
+}
+
+export async function registerDynamicClient({ metadata, redirectUris, clientName = "Freelancer Ledger", fetchFn }) {
+  if (!metadata || !metadata.registration_endpoint) {
+    const e = new Error("dcr_unsupported: authorization server does not advertise registration_endpoint");
+    e.code = "dcr_unsupported";
+    throw e;
+  }
+  validateBridgeUrl(metadata.registration_endpoint);
+  const res = await fetchFn(metadata.registration_endpoint, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      client_name: clientName,
+      redirect_uris: redirectUris,
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    }),
+  });
+  const data = res && typeof res.json === "function" ? await res.json().catch(() => null) : null;
+  if (!res.ok || !data || !data.client_id) throw new Error("dcr_failed: HTTP " + (res && res.status));
+  return { clientId: data.client_id, clientSecret: data.client_secret || null, registration: data };
+}
+
+export async function exchangeAuthorizationCode({ metadata, clientId, clientSecret = null, code, codeVerifier, redirectUri, resource, fetchFn }) {
+  return postTokenRequest(metadata, {
+    grant_type: "authorization_code",
+    code, redirect_uri: redirectUri, resource, code_verifier: codeVerifier,
+  }, { clientId, clientSecret, fetchFn });
+}
+
+export async function refreshAccessToken({ metadata, clientId, clientSecret = null, refreshToken, resource, fetchFn }) {
+  return postTokenRequest(metadata, {
+    grant_type: "refresh_token",
+    refresh_token: refreshToken, resource,
+  }, { clientId, clientSecret, fetchFn });
+}
+
+/**
+ * Token refresher for the gateway: reads the vault-stored OAuth JSON
+ * for a bridge, returns the cached access token when fresh, otherwise
+ * refreshes, rotates the stored credential, and repoints the bridge.
+ * Returns null when no usable token exists (gateway then calls the
+ * bridge unauthenticated and the server answers 401 visibly).
+ */
+function createOAuthTokenRefresher({ vault, store, fetchFn, now = () => Date.now() }) {
+  return async function refreshForBridge(bridge) {
+    if (!bridge.credentialId || !vault) return null;
+    let plain;
+    try { plain = await vault.getPlaintext(bridge.credentialId, OAUTH_TOKEN_OWNER_KIND, bridge.id); }
+    catch { return null; }
+    let tokens;
+    try { tokens = JSON.parse(plain); } catch { return null; }
+    if (!tokens.accessToken) return null;
+    if (tokens.expiresAt && Date.parse(tokens.expiresAt) > now() + 60000) return tokens.accessToken;
+    if (!tokens.refreshToken || !tokens.issuer) return tokens.accessToken;
+    const metadata = await discoverAuthorizationServer(tokens.issuer, { fetchFn });
+    const fresh = await refreshAccessToken({
+      metadata, clientId: tokens.clientId, clientSecret: tokens.clientSecret || null,
+      refreshToken: tokens.refreshToken, resource: tokens.resource, fetchFn,
+    });
+    const merged = {
+      ...tokens,
+      accessToken: fresh.access_token,
+      refreshToken: fresh.refresh_token || tokens.refreshToken,
+      expiresAt: fresh.expires_in ? new Date(now() + fresh.expires_in * 1000).toISOString() : null,
+      scope: fresh.scope || tokens.scope || null,
+    };
+    const saved = await vault.put(OAUTH_TOKEN_OWNER_KIND, bridge.id, "oauth tokens", JSON.stringify(merged));
+    try { await vault.remove(tokens.__credId || bridge.credentialId, OAUTH_TOKEN_OWNER_KIND, bridge.id); } catch { /* old row cleanup best-effort */ }
+    if (store && typeof store.putBridge === "function") {
+      try { await store.putBridge({ ...bridge, credentialId: saved.id }); } catch { /* caller still gets the token */ }
+    }
+    return merged.accessToken;
   };
 }
 
@@ -2835,11 +3111,15 @@ class D1Store {
 }
 
 // ===== cloud-agent/worker-cloudflare/src/index.js =====
+const createSdkTransportFactoryStub = () => () => { throw new Error('sdk transport requires bundled deployment (wrangler)'); };
 // Cloudflare Worker runtime (Phase 4): the SAME workflow engine and
 // task service as local Phase 1–3, bound to D1 + Queues + Cron in the
 // user's own account. Single-tenant per deployment: every route except
 // /health requires the installation bearer token (only its SHA-256
 // hash is stored, in env.INSTALL_TOKEN_HASH).
+
+
+
 
 
 
@@ -2890,6 +3170,35 @@ function createWebCryptoAdapter(masterKeyB64) {
   };
 }
 
+async function dnsResolvePublic(hostname) {
+  const out = [];
+  for (const type of ["A", "AAAA"]) {
+    try {
+      const r = await fetch("https://cloudflare-dns.com/dns-query?name=" + encodeURIComponent(hostname) + "&type=" + type, { headers: { accept: "application/dns-json" } });
+      if (!r.ok) continue;
+      const d = await r.json();
+      for (const a of (d.Answer || [])) if (a.type === 1 || a.type === 28) out.push({ address: a.data, ttl: a.TTL });
+    } catch { /* treat as no answer; caller fails closed */ }
+  }
+  return out;
+}
+function oauthGuardedFetch(url, init = {}) {
+  return fetchGuarded(url, {
+    resolver: dnsResolvePublic,
+    fetchFn: (u, o) => fetch(u, o),
+    headers: init.headers || {},
+    method: init.method || "GET",
+    body: init.body,
+  });
+}
+function randomB64Url(bytes = 32) {
+  const buf = new Uint8Array(bytes);
+  crypto.getRandomValues(buf);
+  let s = "";
+  for (const b of buf) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
 function createCore(env = {}) {
   const store = env.DB ? new D1Store(env.DB) : (env.MEMORY_STORE || new InMemoryStore());
   const vault = env.MASTER_KEY_B64 ? createVault({ store, cryptoAdapter: createWebCryptoAdapter(env.MASTER_KEY_B64) }) : null;
@@ -2908,8 +3217,9 @@ function createCore(env = {}) {
   engineRef = engine;
   const gateway = createMcpGateway({
     store, vault, policy,
-    transportFactory: () => { throw new Error("mcp transport is wired in the MCP runtime phase"); },
-    resolver: async () => [{ address: "93.184.216.34", ttl: 300 }],
+    transportFactory: createSdkTransportFactoryStub({ fetchFn: (u, o) => fetch(u, o) }),
+    resolver: dnsResolvePublic,
+    tokenRefresher: vault ? createOAuthTokenRefresher({ vault, store, fetchFn: oauthGuardedFetch }) : null,
   });
   return { store, vault, policy, tasks, engine, gateway, agentRegistry, agentRuntime, agentSupervisor, providers };
 }
@@ -2983,7 +3293,11 @@ const __workerDefault = {
     if (seg.length === 1 && seg[0] === "health") {
       return json({ ok: true, adapter: "cloudflare", version: WORKER_VERSION });
     }
-    if (!(await authorized(request, env))) return json({ error: "unauthorized" }, 401);
+    // OAuth callback is reached by a browser redirect (no install
+    // token); its protection is the unguessable state + PKCE verifier
+    // vaulted at /start time. Every other route requires the token.
+    const isOAuthCallback = seg[0] === "bridges" && seg[2] === "oauth" && seg[3] === "callback" && request.method === "GET";
+    if (!isOAuthCallback && !(await authorized(request, env))) return json({ error: "unauthorized" }, 401);
     const core = createCore(env);
     try {
       if (request.method === "POST" && seg[0] === "workflows" && seg.length === 1) {
@@ -3056,6 +3370,65 @@ const __workerDefault = {
         const task = await core.store.getTask(seg[1]);
         if (!task) return json({ error: "not_found" }, 404);
         return json(task);
+      }
+      if (seg[0] === "bridges" && seg[1] && seg[2] === "oauth") {
+        const bridgeId = seg[1];
+        const bridge = await core.store.getBridge(bridgeId);
+        if (!bridge) return json({ error: "not_found" }, 404);
+        if (!core.vault) return json({ error: "vault_not_configured" }, 500);
+        if (seg[3] === "start" && request.method === "POST") {
+          const body = await readBody(request);
+          const discovery = await discoverProtectedResource(bridge.url, { fetchFn: oauthGuardedFetch });
+          if (!discovery.authorizationServers.length) return json({ error: "oauth_discovery_failed" }, 400);
+          const meta = await discoverAuthorizationServer(discovery.authorizationServers[0], { fetchFn: oauthGuardedFetch });
+          const redirectUri = url.origin + "/bridges/" + bridgeId + "/oauth/callback";
+          let clientId = body.clientId || bridge.oauthClientId || null;
+          let clientSecret = body.clientSecret || null;
+          if (!clientId) {
+            if (!meta.registration_endpoint) return json({ error: "manual_client_required" }, 400);
+            const reg = await registerDynamicClient({ metadata: meta, redirectUris: [redirectUri], fetchFn: oauthGuardedFetch });
+            clientId = reg.clientId;
+            clientSecret = reg.clientSecret;
+          }
+          const pkce = await generatePkce();
+          const state = randomB64Url(16);
+          await core.vault.put(OAUTH_PENDING_KIND, bridgeId, "pending", JSON.stringify({
+            verifier: pkce.codeVerifier, state, clientId, clientSecret,
+            resource: discovery.resource, issuer: meta.issuer || discovery.authorizationServers[0], redirectUri,
+          }));
+          const authorizeUrl = buildAuthorizationRequest({
+            metadata: meta, resource: discovery.resource, clientId, redirectUri,
+            scopes: discovery.scopesSupported || meta.scopes_supported || [],
+            state, codeChallenge: pkce.codeChallenge,
+          });
+          return json({ authorizeUrl, state, clientId });
+        }
+        if (seg[3] === "callback" && request.method === "GET") {
+          const code = url.searchParams.get("code");
+          const state = url.searchParams.get("state");
+          if (!code || !state) return json({ error: "callback_params_missing" }, 400);
+          const pendings = await core.vault.listMasked(OAUTH_PENDING_KIND, bridgeId);
+          const latest = pendings[pendings.length - 1];
+          if (!latest) return json({ error: "no_pending_oauth" }, 400);
+          const pending = JSON.parse(await core.vault.getPlaintext(latest.id, OAUTH_PENDING_KIND, bridgeId));
+          if (pending.state !== state) return json({ error: "state_mismatch" }, 400);
+          const meta = await discoverAuthorizationServer(pending.issuer, { fetchFn: oauthGuardedFetch });
+          const tokens = await exchangeAuthorizationCode({
+            metadata: meta, clientId: pending.clientId, clientSecret: pending.clientSecret,
+            code, codeVerifier: pending.verifier, redirectUri: pending.redirectUri,
+            resource: pending.resource, fetchFn: oauthGuardedFetch,
+          });
+          const cred = await core.vault.put(OAUTH_TOKEN_OWNER_KIND, bridgeId, "oauth tokens", JSON.stringify({
+            accessToken: tokens.access_token,
+            refreshToken: tokens.refresh_token || null,
+            expiresAt: tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000).toISOString() : null,
+            clientId: pending.clientId, clientSecret: pending.clientSecret,
+            resource: pending.resource, issuer: pending.issuer, scope: tokens.scope || null,
+          }));
+          await core.vault.remove(latest.id, OAUTH_PENDING_KIND, bridgeId);
+          await core.store.putBridge({ ...bridge, authKind: "oauth", credentialId: cred.id, status: "discovered" });
+          return json({ ok: true, bridgeId });
+        }
       }
       if (request.method === "POST" && seg[0] === "sync" && seg[1] === "import") {
         return handleSyncImport(core, await readBody(request));

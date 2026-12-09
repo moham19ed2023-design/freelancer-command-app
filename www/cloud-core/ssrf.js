@@ -89,13 +89,17 @@ export async function assertHostPublic(hostname, resolver) {
  * fetchFn(url, {headers, redirect:"manual"}) -> {status, headers:{get(name)}, text()}
  * Authorization is stripped whenever a redirect changes origin.
  */
-export async function fetchGuarded(urlString, { resolver, fetchFn, headers = {}, maxRedirects = 3 } = {}) {
+export async function fetchGuarded(urlString, { resolver, fetchFn, headers = {}, maxRedirects = 3, method = "GET", body = undefined } = {}) {
   if (typeof fetchFn !== "function") throw new SsrfError("no fetch function configured");
   let current = validateBridgeUrl(urlString);
   let currentHeaders = { ...headers };
+  let currentMethod = method;
+  let currentBody = body;
   for (let hop = 0; hop <= maxRedirects; hop++) {
     await assertHostPublic(current.hostname, resolver);
-    const res = await fetchFn(current.toString(), { headers: currentHeaders, redirect: "manual" });
+    const init = { headers: currentHeaders, redirect: "manual", method: currentMethod };
+    if (currentBody !== undefined) init.body = currentBody;
+    const res = await fetchFn(current.toString(), init);
     const status = res.status;
     const isRedirect = status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
     if (!isRedirect) return res;
@@ -106,6 +110,13 @@ export async function fetchGuarded(urlString, { resolver, fetchFn, headers = {},
     if (next.origin !== current.origin) {
       const { authorization: _a, Authorization: _A, ...rest } = currentHeaders;
       currentHeaders = rest;
+    }
+    if (status === 303 || ((status === 301 || status === 302) && currentMethod !== "GET" && currentMethod !== "HEAD")) {
+      currentMethod = "GET";
+      currentBody = undefined;
+      for (const k of Object.keys(currentHeaders)) {
+        if (/^content-(type|length)$/i.test(k)) delete currentHeaders[k];
+      }
     }
     current = next;
   }
