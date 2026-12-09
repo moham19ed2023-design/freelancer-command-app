@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:allowBackup="false"
@@ -36,5 +37,9 @@
         </provider>
     </application>
 
-    <!-- No permissions: the app is fully offline and local-only. -->
+    <!-- No permissions: the app is fully offline and local-only. libraries
+         (e.g. Billing) whose manifests declare INTERNET have it stripped
+         here at merge time; Play Billing itself talks to Google Play over
+         IPC, not through this app's network permission. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
 </manifest>

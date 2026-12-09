@@ -129,7 +129,7 @@ jobs:
           grep -q "android:versionCode=\"$expected_code\"" /tmp/aab-manifest.xml || { echo "::error::AAB versionCode != VERSION_CODE=$expected_code"; exit 1; }
           target_sdk=$(grep -oE 'targetSdkVersion="[0-9]+"' /tmp/aab-manifest.xml | grep -oE '[0-9]+' | head -1)
           if [ -z "$target_sdk" ] || [ "$target_sdk" -lt 36 ]; then echo "::error::AAB targetSdk ${target_sdk:-missing} < 36"; exit 1; fi
-          if grep -q 'android.permission.INTERNET' /tmp/aab-manifest.xml; then echo "::error::AAB must not request INTERNET (offline app)"; exit 1; fi
+          if grep -q 'android.permission.INTERNET' /tmp/aab-manifest.xml; then echo "::error::AAB must not request INTERNET (offline app). Permissions found:"; grep -o 'android.permission.[A-Z_]*' /tmp/aab-manifest.xml | sort -u; exit 1; fi
           echo "AAB inspection ok: package=$pkg versionCode=$expected_code targetSdk=$target_sdk no INTERNET"
 
       - name: Upload release AAB and mapping
