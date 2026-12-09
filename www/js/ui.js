@@ -175,7 +175,7 @@
     }).join("") : "<p class=\"card muted\">" + esc(t(state, "noClients")) + "</p>";
     return "<div class=\"row-between\"><h1>" + esc(t(state, "clients")) + "</h1>" +
       "<a class=\"btn primary\" href=\"#/clients/new\">" + esc(t(state, "add")) + "</a></div>" +
-      "<form id=\"form-search\" class=\"search\"><input name=\"q\" value=\"" + esc(query || "") + "\" placeholder=\"" + esc(t(state, "search")) + "\" type=\"search\"></form>" +
+      "<form id=\"form-search\" class=\"search\"><input name=\"q\" value=\"" + esc(query || "") + "\" placeholder=\"" + esc(t(state, "search")) + "\" aria-label=\"" + esc(t(state, "search")) + "\" type=\"search\"></form>" +
       cards;
   }
 
@@ -302,7 +302,7 @@
       "<input name=\"itemDesc\" value=\"" + esc(it.desc || "") + "\" placeholder=\"" + esc(t(state, "description")) + "\" maxlength=\"300\">" +
       "<input name=\"itemQty\" value=\"" + esc(it.qty || "1") + "\" inputmode=\"decimal\" placeholder=\"" + esc(t(state, "qty")) + "\">" +
       "<input name=\"itemPrice\" value=\"" + esc(unitVal) + "\" inputmode=\"decimal\" placeholder=\"" + esc(t(state, "unitPrice")) + "\">" +
-      "<button type=\"button\" class=\"btn small danger\" data-action=\"remove-item\">×</button></div>";
+      "<button type=\"button\" class=\"btn small danger\" data-action=\"remove-item\" aria-label=\"" + esc(t(state, "remove")) + "\">×</button></div>";
   }
 
   function documentFormHtml(state, doc, opts, error) {

@@ -369,6 +369,7 @@
     if (!box) {
       box = document.createElement("div");
       box.className = "alert error";
+      box.setAttribute("role", "alert");
       form.prepend(box);
     }
     box.textContent = tr(msgKey);

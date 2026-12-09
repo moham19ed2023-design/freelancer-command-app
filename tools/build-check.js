@@ -51,6 +51,19 @@ if (!/android:allowBackup="false"/.test(manifest)) {
   console.error('manifest must set android:allowBackup="false" (local-only data)'); failed = true;
 }
 
+/* UX/accessibility: visible focus, >=44px small targets, labelled controls, safe areas. */
+const css = readRel("www/css/app.css");
+if (!css.includes(":focus-visible")) { console.error("CSS must define :focus-visible styles"); failed = true; }
+for (const sel of [".chip", ".btn.small"]) {
+  const m = new RegExp(sel.replace(".", "\\.") + "\\{[^}]*min-height:\\s*(\\d+)px").exec(css);
+  if (!m || Number(m[1]) < 44) { console.error(sel + " min-height must be >= 44px (touch target)"); failed = true; }
+}
+if (!css.includes("env(safe-area-inset-top)")) { console.error("CSS must respect safe-area-inset-top (edge-to-edge)"); failed = true; }
+const uiCode = readRel("www/js/ui.js");
+if (!/data-action=\\"remove-item\\" aria-label=/.test(uiCode)) { console.error("remove-item icon button needs aria-label"); failed = true; }
+if (!/name=\\"q\\"[^>]*aria-label=/.test(uiCode)) { console.error("search input needs aria-label"); failed = true; }
+if (!/setAttribute\("role", "alert"\)/.test(readRel("www/js/main.js"))) { console.error("form errors must set role=alert"); failed = true; }
+
 const i18nCode = fs.readFileSync(path.join(root, "www/js/i18n.js"), "utf8");
 vm.runInThisContext(i18nCode, { filename: "www/js/i18n.js" });
 const ar = Object.keys(globalThis.T.ar).sort();
