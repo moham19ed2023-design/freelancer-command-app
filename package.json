@@ -1,0 +1,20 @@
+{
+  "name": "freelancer-command-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Offline-first freelancer command app (clients, projects, quotes, invoices, multi-currency income). Arabic/RTL first. Local-only, no server or accounts.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node tools/build-check.js",
+    "test": "node tests/run.js"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  }
+}

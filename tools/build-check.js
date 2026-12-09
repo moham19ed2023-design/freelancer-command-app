@@ -1,0 +1,46 @@
+/* Static build check: required files, i18n key parity, no network calls or obvious secrets in www. */
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+const root = path.join(__dirname, "..");
+let failed = false;
+function need(rel) {
+  const p = path.join(root, rel);
+  if (!fs.existsSync(p)) {
+    console.error("missing: " + rel);
+    failed = true;
+  }
+}
+[
+  "package.json", "capacitor.config.json", "www/index.html", "www/css/app.css",
+  "www/js/i18n.js", "www/js/domain.js", "www/js/state.js", "www/js/backup.js",
+  "www/js/pdf.js", "www/js/ui.js", "www/js/main.js",
+].forEach(need);
+
+const i18nCode = fs.readFileSync(path.join(root, "www/js/i18n.js"), "utf8");
+vm.runInThisContext(i18nCode, { filename: "www/js/i18n.js" });
+const ar = Object.keys(globalThis.T.ar).sort();
+const en = Object.keys(globalThis.T.en).sort();
+if (JSON.stringify(ar) !== JSON.stringify(en)) {
+  console.error("i18n key mismatch ar/en");
+  failed = true;
+}
+
+const jsDir = path.join(root, "www/js");
+for (const f of fs.readdirSync(jsDir)) {
+  if (!f.endsWith(".js")) continue;
+  const code = fs.readFileSync(path.join(jsDir, f), "utf8");
+  if (/https?:\/\//.test(code)) {
+    console.error("network URL found in " + f + " (app must be fully offline)");
+    failed = true;
+  }
+  if (/api[_-]?key\s*[:=]/i.test(code) || /secret\s*[:=]/i.test(code)) {
+    console.error("possible secret literal in " + f);
+    failed = true;
+  }
+}
+
+if (failed) process.exit(1);
+console.log("build-check ok: " + ar.length + " i18n keys, offline, no secret literals");
