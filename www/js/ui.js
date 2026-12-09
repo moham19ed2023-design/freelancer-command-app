@@ -101,7 +101,8 @@
       "<a class=\"btn\" href=\"#/documents/new?kind=invoice\">" + esc(t(state, "quickInvoice")) + "</a>" +
       "<a class=\"btn\" href=\"#/income/new\">" + esc(t(state, "quickPayment")) + "</a>" +
       "<a class=\"btn\" href=\"#/projects\">" + esc(t(state, "projects")) + "</a>" +
-      "<a class=\"btn\" href=\"#/workflows\">" + esc(t(state, "workflows")) + "</a></nav>" +
+      "<a class=\"btn\" href=\"#/workflows\">" + esc(t(state, "workflows")) + "</a>" +
+      "<a class=\"btn\" href=\"#/agents\">" + esc(t(state, "agents")) + "</a></nav>" +
       "<section class=\"card\"><h2>" + esc(t(state, "recentPayments")) + "</h2>" + recentHtml + "</section>";
   }
 
@@ -468,6 +469,20 @@
       "<button class=\"btn primary\" type=\"submit\">" + esc(t(state, "createWorkflow")) + "</button></form>" + cards;
   }
 
+  function agentsHtml(state, library) {
+    const agents = (library && library.agents) || [];
+    const cards = agents.length ? agents.map(function (a) {
+      const specKey = "spec_" + a.specialty;
+      const specLabel = t(state, specKey) !== specKey ? t(state, specKey) : a.specialty;
+      return "<section class=\"card\"><div class=\"row-between\"><strong>" + esc(a.name) + "</strong>" +
+        statusPill(state, a.enabled ? "active" : "archived") + "</div>" +
+        "<div class=\"muted\">" + esc(specLabel) + " · " + esc(a.providerId || "") + (a.model ? " · " + esc(a.model) : "") + "</div></section>";
+    }).join("") : "<p class=\"card muted\">" + esc(t(state, "noAgents")) + "</p>";
+    return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
+      "<h1>" + esc(t(state, "agents")) + "</h1>" +
+      "<div id=\"agents-root\" data-agents-root=\"1\">" + cards + "</div>";
+  }
+
   function cloudSetupShellHtml(state) {
     return "<a class=\"back-link\" href=\"#/settings\">" + esc(t(state, "settings")) + "</a>" +
       "<div id=\"cloud-setup-root\"><p class=\"card muted\">" + esc(t(state, "builderLoading")) + "</p></div>";
@@ -518,6 +533,6 @@
     documentsHtml: documentsHtml, documentFormHtml: documentFormHtml, documentDetailHtml: documentDetailHtml,
     itemRowHtml: itemRowHtml, incomeHtml: incomeHtml, paymentFormHtml: paymentFormHtml, navHtml: navHtml,
     workflowsHtml: workflowsHtml, builderShellHtml: builderShellHtml, workflowExecutionsHtml: workflowExecutionsHtml,
-    cloudSetupShellHtml: cloudSetupShellHtml,
+    cloudSetupShellHtml: cloudSetupShellHtml, agentsHtml: agentsHtml,
   };
 })();

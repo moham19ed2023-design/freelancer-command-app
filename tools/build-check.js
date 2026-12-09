@@ -15,7 +15,7 @@ function need(rel) {
 }
 [
   "package.json", "capacitor.config.json", "www/index.html", "www/css/app.css",
-  "www/js/i18n.js", "www/js/domain.js", "www/js/state.js", "www/js/billing.js", "www/js/builder-model.js", "www/js/node-catalog-data.js", "www/js/builder-main.js", "www/js/backup.js",
+  "www/js/i18n.js", "www/js/domain.js", "www/js/state.js", "www/js/billing.js", "www/js/builder-model.js", "www/js/node-catalog-data.js", "www/js/builder-main.js", "www/js/agents-main.js", "www/js/backup.js",
   "www/js/pdf.js", "www/js/ui.js", "www/js/main.js",
 ].forEach(need);
 
@@ -131,7 +131,7 @@ if (JSON.stringify(ar) !== JSON.stringify(en)) {
 // hosts used only by the opt-in cloud setup/provisioning paths
 // (Cloudflare API + dashboard deep links) and the SVG namespace
 // identifier (never fetched). Everything else must be offline.
-const ALLOWED_URL_PREFIXES = ["http://www.w3.org/2000/svg", "https://api.cloudflare.com", "https://dash.cloudflare.com", '"https://" +', ".workers.dev"];
+const ALLOWED_URL_PREFIXES = ["http://www.w3.org/2000/svg", "https://api.cloudflare.com", "https://dash.cloudflare.com", "https://api.openai.com", '"https://" +', ".workers.dev"];
 function scanDir(relDir) {
   const dir = path.join(root, relDir);
   if (!fs.existsSync(dir)) return;

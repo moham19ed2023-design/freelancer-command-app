@@ -4,7 +4,11 @@
 // Canvas/view state (viewport, selection, case ports) lives here and
 // in builder drafts — never in the execution graph (node `position`
 // is view metadata the engine ignores).
-import { createWorkflowEngine, createTaskService, validateWorkflow } from "../cloud-core/index.js";
+import {
+  createWorkflowEngine, createTaskService, validateWorkflow, createAgentRegistry,
+  createAgentRuntime, createSupervisor, createProviderRegistry, createMockProvider,
+  createOpenAiCompatibleProvider, createPolicy, createVault,
+} from "../cloud-core/index.js";
 
 const BM = globalThis.FCBuilderModel;
 const NODE_W = 190, NODE_H = 64;
@@ -84,6 +88,60 @@ function financeHostFromLocal() {
   };
 }
 
+function createWebCryptoAdapter(masterKeyB64) {
+  let keyPromise = null;
+  async function key() {
+    if (!keyPromise) {
+      const bin = atob(masterKeyB64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      keyPromise = crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]);
+    }
+    return keyPromise;
+  }
+  return {
+    async encrypt(plaintext) {
+      const nonce = crypto.getRandomValues(new Uint8Array(12));
+      const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, await key(), new TextEncoder().encode(String(plaintext)));
+      return {
+        nonceB64: btoa(String.fromCharCode(...nonce)),
+        ciphertextB64: btoa(String.fromCharCode(...new Uint8Array(ct))),
+      };
+    },
+    async decrypt({ nonceB64, ciphertextB64 }) {
+      const dec = (b64) => { const bin = atob(b64); const o = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) o[i] = bin.charCodeAt(i); return o; };
+      const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: dec(nonceB64) }, await key(), dec(ciphertextB64));
+      return new TextDecoder().decode(pt);
+    },
+  };
+}
+
+async function createLocalAgentRuntime(store, workflowService) {
+  const providers = createProviderRegistry();
+  providers.register("mock", createMockProvider());
+  providers.register("openai-compatible", createOpenAiCompatibleProvider({ fetchFn: (u, o) => fetch(u, o) }));
+  const registry = createAgentRegistry({ store, now: () => new Date().toISOString() });
+  let vault = null;
+  try {
+    const secure = globalThis.Capacitor && globalThis.Capacitor.Plugins && globalThis.Capacitor.Plugins.NativeSecureStore;
+    if (secure) {
+      let keyRes = await secure.getSecret({ key: "vaultMasterKey" });
+      let key = keyRes && keyRes.value;
+      if (!key) {
+        const buf = new Uint8Array(32);
+        crypto.getRandomValues(buf);
+        key = btoa(String.fromCharCode(...buf));
+        await secure.setSecret({ key: "vaultMasterKey", value: key });
+      }
+      vault = createVault({ store, cryptoAdapter: createWebCryptoAdapter(key) });
+    }
+  } catch { vault = null; }
+  const policy = createPolicy({ hashFn: sha256Hex });
+  const runtime = createAgentRuntime({ store, registry, policy, vault, providers, financeHost: financeHostFromLocal(), workflowService });
+  const supervisor = createSupervisor({ runtime, registry, store });
+  return { runtime, supervisor, registry };
+}
+
 async function mountBuilder(workflowId) {
   const root = document.getElementById("builder-root");
   if (!root || root.dataset.workflowId !== workflowId || !BM) return;
@@ -97,7 +155,11 @@ async function mountBuilder(workflowId) {
   const tasks = createTaskService({ store, now: nowFn });
   let engine;
   try {
-    engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, now: nowFn, financeHost: financeHostFromLocal() });
+    let engineRef = null;
+    const workflowServiceProxy = { createWorkflow: (args) => engineRef.workflows.createWorkflow(args) };
+    const { runtime, supervisor } = await createLocalAgentRuntime(store, workflowServiceProxy);
+    engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, now: nowFn, financeHost: financeHostFromLocal(), agentRuntime: runtime, agentSupervisor: supervisor });
+    engineRef = engine;
   } catch (e) {
     root.textContent = String(e && e.message || e);
     return;

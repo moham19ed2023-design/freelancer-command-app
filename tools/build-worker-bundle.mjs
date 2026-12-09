@@ -25,6 +25,8 @@ const FILES = [
   "cloud-agent/core/nodes-registry.js",
   "cloud-agent/core/nodes-builtin.js",
   "cloud-agent/core/mcp-gateway.js",
+  "cloud-agent/core/providers.js",
+  "cloud-agent/core/agents.js",
   "cloud-agent/core/engine.js",
   "cloud-agent/worker-cloudflare/src/d1-store.js",
   "cloud-agent/worker-cloudflare/src/index.js",

@@ -112,3 +112,9 @@ textarea{resize:vertical}
 @media (prefers-reduced-motion:reduce){
   *{scroll-behavior:auto!important;transition:none!important;animation:none!important}
 }
+/* ---------- Agents management (Phase 5) ---------- */
+.agent-tools{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.tool-chip{border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:.8rem;background:var(--bg)}
+.tool-chip-label{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:6px 10px;margin:2px;
+  border:1px solid var(--line);border-radius:999px;font-size:.85rem;cursor:pointer}
+.tool-chip-label input{width:20px;height:20px}

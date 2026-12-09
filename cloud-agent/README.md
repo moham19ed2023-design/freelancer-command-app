@@ -84,6 +84,26 @@ npm test             # existing Android-app suite (unchanged, 40 tests)
   `phase4-cloud.test.mjs` (fake CF API + bundle import + client/worker
   integration). No real account is contacted by tests.
 
+## Phase 5 (Multi-Agent System)
+
+- `core/agents.js` — agent registry (seeded specialists + supervisor),
+  runtime (allowlisted tools, scoped memory, budgets, approvals,
+  audited runs), rule-based Supervisor (planning, delegation, conflict
+  detection with finance re-delegation, synthesis). Delegation depth
+  and step caps stop loops; specialists get least-privilege tool lists.
+- `core/providers.js` — Mock provider (offline tests) +
+  OpenAI-compatible BYOK adapter (injected fetch/key, usage costing,
+  error scrubbing). Provider keys come from the vault per agent and
+  never enter messages/logs.
+- Workflow nodes `agent.run` / `agent.supervisor` execute agents
+  inside the existing engine (local builder and cloud worker alike).
+- Android: Agents screen (`www/js/agents-main.js`): seeded specialists,
+  create/enable/disable agents, per-tool allowlists, budgets, memory
+  scope, run counts from the audit trail. Local builder engine wires
+  a real runtime (mock/openai-compatible providers; vault key via
+  NativeSecureStore when present).
+- Tests: `tests/phase5-agents.test.mjs` (16) in `npm run test:cloud`.
+
 ## Deliberately not in Phase 0
 
 - No real MCP SDK transport (gateway consumes an injected transport

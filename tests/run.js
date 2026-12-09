@@ -611,6 +611,20 @@ test("buy lifetime click unlocks entitlement via native billing", async () => {
   assert.strictEqual(BILL.PRODUCT_ID, "com.freelancerledger.lifetime");
 });
 
+/* ---- Phase 5: agents screen (classic fallback list) ---- */
+test("agents screen renders seeded agents with specialty labels and root mount point", () => {
+  const st = S.def(); st.settings.baseCurrency = "EGP";
+  const html = UI.agentsHtml(st, { agents: [
+    { id: "a1", name: "Finance Agent", specialty: "finance", providerId: "mock", model: "m1", enabled: true },
+    { id: "a2", name: "Off Agent", specialty: "coding", providerId: "mock", enabled: false },
+  ] });
+  assert.ok(html.includes("Finance Agent"));
+  assert.ok(html.includes(globalThis.T.ar.spec_finance));
+  assert.ok(html.includes('id="agents-root"'));
+  const empty = UI.agentsHtml(st, { agents: [] });
+  assert.ok(empty.includes(globalThis.T.ar.noAgents));
+});
+
 Promise.all(pending).then(() => {
   console.log("\n" + passed + " tests passed");
 });
