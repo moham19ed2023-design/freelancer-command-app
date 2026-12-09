@@ -42,7 +42,10 @@
   }
   function documentOptions(state, selected) {
     var opts = "<option value=\"\">—</option>";
-    (state.documents || []).filter(function (d) { return d.kind === "invoice" && d.status !== "paid" && d.status !== "cancelled"; })
+    (state.documents || []).filter(function (d) {
+      var st = D().derivedStatus(d, state.payments || [], today(state));
+      return d.kind === "invoice" && st !== "paid" && st !== "cancelled";
+    })
       .forEach(function (d) {
         opts += "<option value=\"" + esc(d.id) + "\"" + (d.id === selected ? " selected" : "") + ">" +
           esc(d.number || t(state, "invoice")) + " · " + esc(clientName(state, d.clientId)) + "</option>";

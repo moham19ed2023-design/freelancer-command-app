@@ -134,6 +134,7 @@
     if (doc.status === "draft") return "draft";
     var total = Number.isSafeInteger(doc.totalMinor) ? doc.totalMinor : computeTotals(doc).totalMinor || 0;
     var paid = paidMinorFor(doc.id, payments);
+    if (total === 0 && (doc.status === "paid" || paid > 0)) return "paid";
     if (total > 0 && paid >= total) return "paid";
     if (doc.dueDate && todayISO && doc.dueDate < todayISO) return "overdue";
     return "sent";

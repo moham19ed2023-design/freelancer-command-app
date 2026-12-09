@@ -1,7 +1,9 @@
 /* Node tests: load browser scripts in order, no DOM needed for core modules. */
 "use strict";
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
+const { execFileSync } = require("child_process");
 const vm = require("vm");
 const assert = require("assert");
 
@@ -173,7 +175,7 @@ test("norm repairs corrupt rows, coerces enums, preserves valid ids and snapshot
     ],
     documents: [Object.assign(sampleDoc(), { clientId: cid })],
   });
-  assert.strictEqual(st.sv, 1);
+  assert.strictEqual(st.sv, 2);
   assert.strictEqual(st.settings.lang, "ar");
   assert.strictEqual(st.settings.baseCurrency, "EGP");
   assert.strictEqual(st.clients.length, 1);
@@ -382,9 +384,164 @@ test("v1 saved-state fixture loads through storage preserving snapshots", () => 
   const mem = new Map([[S.KEY, JSON.stringify(st)]]);
   const storage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) };
   const loaded = S.load(storage);
-  assert.strictEqual(loaded.sv, 1);
+  assert.strictEqual(loaded.sv, 2);
   assert.strictEqual(loaded.clients.length, 1);
   assert.strictEqual(loaded.payments[0].convertedMinor, 500000);
+});
+
+/* ---- Whole-branch review fix pass ---- */
+test("payment form lists stored-paid invoice with no payments (derived filter)", () => {
+  const st = S.def(); st.settings.baseCurrency = "EGP";
+  st.clients = [{ id: "b".repeat(24), name: "Sara", contactName: "", email: "", phone: "", notes: "", status: "active", createdAt: "", updatedAt: "" }];
+  const doc = Object.assign(sampleDoc(), { status: "paid", totalMinor: 34200 });
+  st.documents = [doc]; st.payments = [];
+  const html = UI.paymentFormHtml(st, null, null, {});
+  assert.ok(html.includes('value="' + doc.id + '"'), "invoice option present despite stored paid");
+});
+
+test("zero-total invoice reads paid only when stored paid or payment exists", () => {
+  const doc = Object.assign(sampleDoc(), { status: "sent", totalMinor: 0, discountMinor: 0, taxRateBps: 0, items: [{ desc: "Free", qty: "1", unitPriceMinor: 0 }] });
+  assert.strictEqual(D.derivedStatus(doc, [], "2026-01-05"), "sent");
+  assert.strictEqual(D.derivedStatus(Object.assign({}, doc, { status: "paid" }), [], "2026-01-05"), "paid");
+  assert.strictEqual(D.derivedStatus(doc, [{ documentId: doc.id, amountMinor: 1, currency: "USD" }], "2026-01-05"), "paid");
+});
+
+test("legacy sv1 OMR/LYD/TND amounts migrate x10 to 3-decimal majors, once", () => {
+  const legacy = {
+    sv: 1,
+    settings: { lang: "ar", baseCurrency: "EGP", fxRatesManual: {} },
+    profile: { name: "", businessName: "", email: "", phone: "", address: "", taxId: "" },
+    entitlement: { unlocked: false, plan: null, expiresAt: null },
+    seq: { invoice: {}, quote: {} },
+    clients: [],
+    projects: [{ id: "a".repeat(24), clientId: "b".repeat(24), name: "P", notes: "", priceMinor: 1050, currency: "OMR", deadline: null, status: "planned", createdAt: "", updatedAt: "" }],
+    documents: [{ id: "c".repeat(24), kind: "invoice", number: "INV-1", clientId: "b".repeat(24), projectId: null, status: "sent", issueDate: "2026-01-01", dueDate: null, currency: "OMR", items: [{ desc: "W", qty: "1", unitPriceMinor: 1050, lineTotalMinor: 1050 }], discountMinor: 50, taxRateBps: 0, totalMinor: 1000, notes: "", sourceQuoteId: null, createdAt: "", updatedAt: "" }],
+    payments: [{ id: "d".repeat(24), date: "2026-01-01", clientId: null, projectId: null, documentId: null, amountMinor: 1050, currency: "OMR", fxRateToBase: "130", baseCurrency: "EGP", convertedCurrency: "EGP", convertedMinor: 52500, source: "", note: "", createdAt: "" }],
+  };
+  const once = S.norm(legacy);
+  assert.strictEqual(once.sv, 2);
+  assert.strictEqual(once.projects[0].priceMinor, 10500);
+  assert.strictEqual(once.documents[0].items[0].unitPriceMinor, 10500);
+  assert.strictEqual(once.documents[0].discountMinor, 500);
+  assert.strictEqual(once.documents[0].totalMinor, 10000);
+  assert.strictEqual(once.payments[0].amountMinor, 10500);
+  assert.strictEqual(once.payments[0].convertedMinor, 52500);
+  assert.strictEqual(D.fromMinor(once.payments[0].amountMinor, "OMR"), "10.500");
+  const twice = S.norm(once);
+  assert.strictEqual(twice.payments[0].amountMinor, 10500);
+});
+
+test("documentsCsv reports derived status when payments are supplied", () => {
+  const doc = Object.assign(sampleDoc(), { status: "paid", totalMinor: 34200 });
+  const csv = B.documentsCsv([doc], [], "2026-01-15");
+  assert.ok(csv.includes(",overdue,"), "csv uses derived overdue, got: " + csv.split("\n")[1]);
+});
+
+/* ---- Critical fix: save failure must not be defeated by render() reload ---- */
+function makeDomSandbox(store) {
+  const registry = new Map();
+  const handlers = {};
+  const captured = { blobText: "" };
+  class FakeEl {
+    constructor(tag) { this.tagName = tag; this.children = []; this.attrs = {}; this.style = {}; this.className = ""; this._id = ""; this.innerHTML = ""; this.textContent = ""; this.parent = null; this.value = ""; }
+    set id(v) { this._id = v; if (v) registry.set(v, this); }
+    get id() { return this._id; }
+    setAttribute(k, v) { this.attrs[k] = v; if (k === "id") this.id = v; }
+    getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+    appendChild(c) { this.children.push(c); c.parent = this; return c; }
+    prepend(c) { this.children.unshift(c); c.parent = this; return c; }
+    remove() { if (this.parent) { const i = this.parent.children.indexOf(this); if (i >= 0) this.parent.children.splice(i, 1); } if (this._id) registry.delete(this._id); }
+    querySelector() { return null; }
+    querySelectorAll() { return []; }
+    click() {}
+    focus() {}
+  }
+  const els = { app: new FakeEl("main"), nav: new FakeEl("div") };
+  els.app.id = "app"; els.nav.id = "nav";
+  const body = new FakeEl("body");
+  const doc = {
+    addEventListener: (t, f) => { (handlers[t] = handlers[t] || []).push(f); },
+    getElementById: (id) => registry.get(id) || null,
+    createElement: (tag) => new FakeEl(tag),
+    body, documentElement: new FakeEl("html"), title: "",
+  };
+  class FakeBlob { constructor(parts) { this.parts = parts; } }
+  const sandbox = {
+    console: Object.assign({}, console, { error: () => {} }), setTimeout: () => 0, clearTimeout: () => {},
+    Blob: FakeBlob,
+    URL: { createObjectURL: (b) => { captured.blobText = b.parts.join(""); return "blob:fake"; }, revokeObjectURL: () => {} },
+    FormData: class { constructor(form) { this._f = form; } forEach(cb) { Object.entries(this._f._data || {}).forEach(([k, v]) => cb(v, k)); } },
+    document: doc, location: { hash: "#/" }, localStorage: store,
+    confirm: () => true, alert: () => {},
+  };
+  sandbox.window = sandbox; sandbox.globalThis = sandbox; sandbox.self = sandbox;
+  sandbox.addEventListener = (t, f) => { (handlers[t] = handlers[t] || []).push(f); };
+  sandbox.scrollTo = () => {};
+  const ctx = vm.createContext(sandbox);
+  ["www/js/i18n.js", "www/js/domain.js", "www/js/state.js", "www/js/backup.js", "www/js/pdf.js", "www/js/ui.js", "www/js/main.js"]
+    .forEach((rel) => vm.runInContext(fs.readFileSync(path.join(root, rel), "utf8"), ctx, { filename: rel }));
+  const fire = (type, ev) => { (handlers[type] || []).forEach((f) => f(ev)); };
+  const clickTarget = (action) => ({ closest: () => ({ getAttribute: (n) => (n === "data-action" ? action : null) }) });
+  return { sandbox, els, handlers, captured, fire, clickTarget, registry };
+}
+
+test("save failure retains in-memory work with persistent alert and exportable data", () => {
+  let fail = true;
+  const mem = new Map();
+  const store = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => { if (fail) throw new Error("quota"); mem.set(k, v); },
+    removeItem: (k) => mem.delete(k),
+  };
+  const h = makeDomSandbox(store);
+  assert.ok(h.els.app.innerHTML.includes("form-setup"), "starts at setup");
+  const setupForm = { id: "form-setup", _data: { name: "Retained User", businessName: "", email: "", phone: "", baseCurrency: "EGP", lang: "ar" }, querySelector: () => null, prepend: () => {} };
+  h.fire("submit", { target: setupForm, preventDefault: () => {} });
+  h.fire("hashchange", {});
+  const banner = h.registry.get("fc-save-error");
+  assert.ok(banner, "persistent save-error banner present");
+  assert.strictEqual(banner.attrs.role, "alert");
+  assert.ok(h.els.app.innerHTML.includes("الرئيسية"), "dashboard rendered from retained memory, got setup loop");
+  h.fire("click", { target: h.clickTarget("export-json") });
+  const backup = JSON.parse(h.captured.blobText);
+  assert.strictEqual(backup.state.profile.name, "Retained User");
+  assert.strictEqual(backup.state.settings.baseCurrency, "EGP");
+  // Recovery: storage works again -> next persist clears banner and saves.
+  fail = false;
+  const profileForm = { id: "form-profile", _data: { name: "Recovered User", businessName: "", email: "", phone: "", address: "", taxId: "", lang: "ar", baseCurrency: "EGP" }, querySelector: () => null, prepend: () => {} };
+  h.fire("submit", { target: profileForm, preventDefault: () => {} });
+  assert.ok(!h.registry.get("fc-save-error"), "banner cleared after successful save");
+  assert.strictEqual(JSON.parse(mem.get("fc1")).profile.name, "Recovered User");
+});
+
+/* ---- Signing preflight: all-or-none secrets, never print values ---- */
+test("signing preflight enforces all-or-none secrets", () => {
+  const script = path.join(root, "tools/signing-preflight.sh");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fc-sign-"));
+  const envFile = path.join(dir, "gh_env");
+  fs.writeFileSync(envFile, "");
+  const baseEnv = { PATH: process.env.PATH || "", GITHUB_ENV: envFile,
+    ANDROID_KEYSTORE_BASE64: "", ANDROID_KEYSTORE_PASSWORD: "", ANDROID_KEY_ALIAS: "", ANDROID_KEY_PASSWORD: "" };
+  function run(extra) {
+    try {
+      const out = execFileSync("bash", [script], { env: Object.assign({}, baseEnv, extra), encoding: "utf8" });
+      return { status: 0, out: String(out), err: "" };
+    } catch (e) {
+      return { status: e.status == null ? -1 : e.status, out: String(e.stdout || ""), err: String(e.stderr || "") };
+    }
+  }
+  const none = run({});
+  assert.strictEqual(none.status, 0, "no secrets -> unsigned build allowed");
+  const partial1 = run({ ANDROID_KEYSTORE_BASE64: "dummy-b64-value" });
+  assert.strictEqual(partial1.status, 1, "base64 only -> fail");
+  assert.ok(partial1.err.includes("ANDROID_KEYSTORE_PASSWORD"), "names missing password");
+  assert.ok(!partial1.err.includes("dummy-b64-value"), "never prints secret values");
+  const partial2 = run({ ANDROID_KEYSTORE_PASSWORD: "dummy-pass-value" });
+  assert.strictEqual(partial2.status, 1, "password only -> fail");
+  assert.ok(partial2.err.includes("ANDROID_KEYSTORE_BASE64"), "names missing base64");
+  const all = run({ ANDROID_KEYSTORE_BASE64: "dummy-b64-value", ANDROID_KEYSTORE_PASSWORD: "dummy1", ANDROID_KEY_ALIAS: "upload", ANDROID_KEY_PASSWORD: "dummy2" });
+  assert.strictEqual(all.status, 0, "all four -> ok");
+  assert.ok(fs.readFileSync(envFile, "utf8").includes("HAVE_KEYSTORE=true"), "exports HAVE_KEYSTORE");
 });
 
 console.log("\n" + passed + " tests passed");

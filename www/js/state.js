@@ -3,7 +3,7 @@
 (function () {
   "use strict";
   var KEY = "fc1";
-  var SCHEMA = 1;
+  var SCHEMA = 2; // sv2: OMR/LYD/TND corrected to 3-decimal exponents (sv1 stored 2-decimal values)
   var D = function () { return globalThis.FCDomain; };
 
   function mkId() {
@@ -246,6 +246,33 @@
     s.projects = normProjects(s.projects);
     s.documents = normDocuments(s.documents);
     s.payments = normPayments(s.payments, s.settings.baseCurrency);
+
+    // One-time sv1 -> sv2 migration: sv1 encoded OMR/LYD/TND minor units at
+    // 2 decimals; scale by 10 so the stored major value is unchanged.
+    // Runs only when the incoming sv is not already 2, so it never re-scales.
+    if (dom && (!isPlain(input) || input.sv !== 2)) {
+      var THREE = { OMR: 1, LYD: 1, TND: 1 };
+      var scale10 = function (v) {
+        return Number.isSafeInteger(v) && Number.isSafeInteger(v * 10) ? v * 10 : v;
+      };
+      s.projects.forEach(function (p) {
+        if (THREE[p.currency] && p.priceMinor !== null) p.priceMinor = scale10(p.priceMinor);
+      });
+      s.documents.forEach(function (d) {
+        if (THREE[d.currency]) {
+          d.items.forEach(function (it) { it.unitPriceMinor = scale10(it.unitPriceMinor); });
+          d.discountMinor = scale10(d.discountMinor || 0);
+        }
+        var t = dom.computeTotals(d);
+        d.discountMinor = t.discountMinor;
+        d.totalMinor = t.totalMinor;
+        d.items.forEach(function (it) { it.lineTotalMinor = dom.lineTotalMinor(it.qty, it.unitPriceMinor); });
+      });
+      s.payments.forEach(function (p) {
+        if (THREE[p.currency]) p.amountMinor = scale10(p.amountMinor);
+        if (THREE[p.convertedCurrency]) p.convertedMinor = scale10(p.convertedMinor);
+      });
+    }
     s.sv = SCHEMA;
     return s;
   }

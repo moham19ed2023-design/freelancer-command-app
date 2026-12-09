@@ -13,6 +13,8 @@ against the release artifact before submitting; do not submit from memory.
   and leaves the app only to destinations the user chooses.
 - Account creation: none. Account/data deletion: not applicable server-side;
   on-device deletion = uninstall app or clear app data (Android Settings).
+- Auto Backup and device transfer are excluded (`data_extraction_rules.xml`):
+  changing phones requires the in-app JSON export/import (see PRIVACY.md).
 
 ## Declarations
 

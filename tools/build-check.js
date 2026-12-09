@@ -63,6 +63,38 @@ const uiCode = readRel("www/js/ui.js");
 if (!/data-action=\\"remove-item\\" aria-label=/.test(uiCode)) { console.error("remove-item icon button needs aria-label"); failed = true; }
 if (!/name=\\"q\\"[^>]*aria-label=/.test(uiCode)) { console.error("search input needs aria-label"); failed = true; }
 if (!/setAttribute\("role", "alert"\)/.test(readRel("www/js/main.js"))) { console.error("form errors must set role=alert"); failed = true; }
+const btnSmall = /\.btn\.small\{([^}]*)\}/.exec(css);
+if (!btnSmall || !/min-width:\s*(4[4-9]|[5-9]\d)px/.test(btnSmall[1])) { console.error(".btn.small needs min-width >= 44px"); failed = true; }
+const backLink = /\.back-link\{([^}]*)\}/.exec(css);
+if (!backLink || !/display:inline-flex/.test(backLink[1]) || !/min-height:\s*(4[4-9]|[5-9]\d)px/.test(backLink[1])) { console.error(".back-link needs inline-flex + min-height >= 44px"); failed = true; }
+
+/* Contrast: pin the two small-text pairs the review found below 4.5:1. */
+function luminance(hex) {
+  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)));
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+function contrast(a, b) {
+  const la = luminance(a), lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+function cssHex(re, what) {
+  const m = re.exec(css);
+  if (!m) { console.error("contrast: cannot find " + what + " in CSS"); failed = true; return "#000000"; }
+  return m[1];
+}
+const warnHex = cssHex(/--warn:(#[0-9a-fA-F]{6})/, "--warn");
+const pillBg = cssHex(/\.pill-draft,\.pill-planned\{background:(#[0-9a-fA-F]{6})/, "pill-draft background");
+const heroMuted = cssHex(/\.card\.hero \.muted\{color:(#[0-9a-fA-F]{6})/, "hero muted color");
+const heroEnd = cssHex(/\.card\.hero\{[^}]*linear-gradient\(135deg,#[0-9a-fA-F]{6},(#[0-9a-fA-F]{6})/, "hero gradient end");
+if (contrast(warnHex, pillBg) < 4.5) { console.error("warn on pill-draft below 4.5:1"); failed = true; }
+if (contrast(heroMuted, heroEnd) < 4.5) { console.error("hero muted on hero gradient end below 4.5:1"); failed = true; }
+
+/* Device-transfer posture must be disclosed to users in PRIVACY.md (both locales). */
+const privacy = readRel("PRIVACY.md");
+if (!/device transfer/i.test(privacy) || !/نقل الجهاز/.test(privacy)) {
+  console.error("PRIVACY.md must warn about device transfer in both locales"); failed = true;
+}
 
 const i18nCode = fs.readFileSync(path.join(root, "www/js/i18n.js"), "utf8");
 vm.runInThisContext(i18nCode, { filename: "www/js/i18n.js" });

@@ -21,11 +21,22 @@ jobs:
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      HAVE_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Verify tag matches VERSION_NAME (tag pushes only)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="v$(sed -n 's/^VERSION_NAME=//p' android/version.properties | tr -d '\r')"
+          if [ "$GITHUB_REF_NAME" != "$expected" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match android/version.properties VERSION_NAME (expected $expected)"
+            exit 1
+          fi
+          echo "Tag matches VERSION_NAME: $expected"
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -61,12 +72,20 @@ jobs:
       - name: Sync Capacitor Android
         run: npx cap sync android
 
+      - name: Validate signing secrets (all-or-none)
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: bash tools/signing-preflight.sh
+
       - name: Decode upload keystore (only when secrets are configured)
         if: env.HAVE_KEYSTORE == 'true'
         shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
           echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
           echo "Upload keystore decoded; AAB will be signed."
 
@@ -87,6 +106,31 @@ jobs:
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon bundleRelease
+
+      - name: Verify AAB signature (only when secrets are configured)
+        if: env.HAVE_KEYSTORE == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          aab=$(echo android/app/build/outputs/bundle/release/*.aab)
+          jarsigner -verify "$aab"
+
+      - name: Inspect release AAB (package, version, targetSdk, permissions)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # bundletool 1.18.3 - latest release verified 2026-12-09 via GitHub API
+          curl -fsSL -o bundletool.jar "https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar"
+          aab=$(echo android/app/build/outputs/bundle/release/*.aab)
+          java -jar bundletool.jar dump manifest --bundle="$aab" --module=base > /tmp/aab-manifest.xml
+          pkg=$(grep -oE '"appId"[[:space:]]*:[[:space:]]*"[^"]+"' capacitor.config.json | sed 's/.*"\(.*\)"/\1/')
+          grep -q "package=\"$pkg\"" /tmp/aab-manifest.xml || { echo "::error::AAB package != capacitor appId $pkg"; exit 1; }
+          expected_code=$(sed -n 's/^VERSION_CODE=//p' android/version.properties | tr -d '\r')
+          grep -q "android:versionCode=\"$expected_code\"" /tmp/aab-manifest.xml || { echo "::error::AAB versionCode != VERSION_CODE=$expected_code"; exit 1; }
+          target_sdk=$(grep -oE 'targetSdkVersion="[0-9]+"' /tmp/aab-manifest.xml | grep -oE '[0-9]+' | head -1)
+          if [ -z "$target_sdk" ] || [ "$target_sdk" -lt 36 ]; then echo "::error::AAB targetSdk ${target_sdk:-missing} < 36"; exit 1; fi
+          if grep -q 'android.permission.INTERNET' /tmp/aab-manifest.xml; then echo "::error::AAB must not request INTERNET (offline app)"; exit 1; fi
+          echo "AAB inspection ok: package=$pkg versionCode=$expected_code targetSdk=$target_sdk no INTERNET"
 
       - name: Upload release AAB and mapping
         uses: actions/upload-artifact@v7
