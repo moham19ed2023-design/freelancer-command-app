@@ -210,9 +210,25 @@
     return copy;
   }
 
+  /* Native bridge selection: prefer the in-app NativeFiles plugin (real file to
+     Downloads / system print dialog in WebView); fall back to browser download. */
+  function saveTextViaBridge(nativePlugin, payload, fallbackFn) {
+    if (nativePlugin && typeof nativePlugin.saveText === "function") {
+      return { method: "native", promise: Promise.resolve(nativePlugin.saveText(payload)) };
+    }
+    return { method: "fallback", promise: Promise.resolve(fallbackFn ? fallbackFn() : undefined) };
+  }
+  function printViaBridge(nativePlugin, payload, fallbackFn) {
+    if (nativePlugin && typeof nativePlugin.printHtml === "function") {
+      return { method: "native", promise: Promise.resolve(nativePlugin.printHtml(payload)) };
+    }
+    return { method: "fallback", promise: Promise.resolve(fallbackFn ? fallbackFn() : undefined) };
+  }
+
   globalThis.FCApp = {
     parseRoute: parseRoute, buildClient: buildClient, buildProject: buildProject,
     buildDocument: buildDocument, buildPayment: buildPayment, convertQuote: convertQuote,
+    saveTextViaBridge: saveTextViaBridge, printViaBridge: printViaBridge,
   };
 
   if (typeof document === "undefined") return;
@@ -230,7 +246,24 @@
     else location.hash = hash;
   }
 
-  function downloadText(filename, text, mime) {
+  function getNativeFiles() {
+    try {
+      return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeFiles) || null;
+    } catch (e) { return null; }
+  }
+
+  function showToast(msg) {
+    var old = document.getElementById("fc-toast");
+    if (old) old.remove();
+    var el = document.createElement("div");
+    el.id = "fc-toast";
+    el.className = "fc-toast";
+    el.textContent = msg;
+    document.body.appendChild(el);
+    setTimeout(function () { el.remove(); }, 4000);
+  }
+
+  function browserDownload(filename, text, mime) {
     var blob = new Blob([text], { type: mime || "text/plain;charset=utf-8" });
     var url = URL.createObjectURL(blob);
     var a = document.createElement("a");
@@ -242,8 +275,20 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
   }
 
-  function printDocument(doc) {
-    var html = globalThis.FCPdf.documentPrintHtml(state, doc, state.payments);
+  function downloadText(filename, text, mime) {
+    var res = saveTextViaBridge(getNativeFiles(), { filename: filename, content: text, mime: mime || "text/plain" }, function () {
+      browserDownload(filename, text, mime);
+    });
+    res.promise.then(function () {
+      showToast(tr("exported") + ": " + filename);
+    }).catch(function (err) {
+      try { console.error("native save failed, falling back", err); } catch (e) { /* ignore */ }
+      browserDownload(filename, text, mime);
+      showToast(tr("exported") + ": " + filename);
+    });
+  }
+
+  function iframePrint(html) {
     var frame = document.createElement("iframe");
     frame.style.position = "fixed";
     frame.style.right = "0"; frame.style.bottom = "0";
@@ -254,6 +299,20 @@
       setTimeout(function () { frame.remove(); }, 60000);
     };
     document.body.appendChild(frame);
+  }
+
+  function printDocument(doc) {
+    var html = globalThis.FCPdf.documentPrintHtml(state, doc, state.payments);
+    var jobName = String(doc.number || tr("invoice")).replace(/[\\/:*?"<>|]/g, "-");
+    var res = printViaBridge(getNativeFiles(), { html: html, jobName: jobName }, function () {
+      iframePrint(html);
+    });
+    res.promise.then(function () {
+      showToast(tr("exportPdf") + ": " + jobName);
+    }).catch(function (err) {
+      try { console.error("native print failed, falling back", err); } catch (e) { /* ignore */ }
+      iframePrint(html);
+    });
   }
 
   function render() {

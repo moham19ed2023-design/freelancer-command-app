@@ -61,6 +61,8 @@ textarea{resize:vertical}
 .nav-item{flex:1;text-align:center;padding:12px 4px 10px;text-decoration:none;color:var(--muted);
   font-weight:600;font-size:.92rem;min-height:52px;display:flex;align-items:center;justify-content:center}
 .nav-active{color:var(--primary)}
+.fc-toast{position:fixed;inset-inline:16px;bottom:76px;z-index:50;background:#14663f;color:#fff;
+  border-radius:12px;padding:12px 16px;font-weight:700;text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.25)}
 @media (prefers-color-scheme:dark){
   :root{--bg:#14181d;--card:#1d232b;--ink:#e8edf2;--muted:#9aa7b4;--line:#2e3742}
   input,select,textarea{background:#232b35;color:var(--ink)}

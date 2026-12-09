@@ -316,4 +316,32 @@ test("buildClient trims and requires name", () => {
   assert.ok(/^[a-f0-9]{24}$/.test(ok.client.id));
 });
 
+test("export bridge prefers native plugin and falls back to browser download", () => {
+  let nativeArgs = null;
+  let fallbackCalls = 0;
+  const fakeNative = { saveText: (o) => { nativeArgs = o; return Promise.resolve({ uri: "content://dl/1" }); } };
+  const r1 = APP.saveTextViaBridge(fakeNative, { filename: "x.csv", content: "a,b", mime: "text/csv" }, () => { fallbackCalls++; });
+  assert.strictEqual(r1.method, "native");
+  assert.deepStrictEqual(nativeArgs, { filename: "x.csv", content: "a,b", mime: "text/csv" });
+  assert.strictEqual(fallbackCalls, 0);
+  const r2 = APP.saveTextViaBridge(null, { filename: "x.csv", content: "a,b", mime: "text/csv" }, () => { fallbackCalls++; return "ok"; });
+  assert.strictEqual(r2.method, "fallback");
+  assert.strictEqual(fallbackCalls, 1);
+  const r3 = APP.saveTextViaBridge({}, { filename: "x.csv", content: "", mime: "text/csv" }, () => { fallbackCalls++; });
+  assert.strictEqual(r3.method, "fallback");
+});
+
+test("print bridge prefers native printHtml and falls back to iframe print", () => {
+  let printArgs = null;
+  let fallbackCalls = 0;
+  const fakeNative = { printHtml: (o) => { printArgs = o; return Promise.resolve({}); } };
+  const r1 = APP.printViaBridge(fakeNative, { html: "<p>x</p>", jobName: "INV-1" }, () => { fallbackCalls++; });
+  assert.strictEqual(r1.method, "native");
+  assert.deepStrictEqual(printArgs, { html: "<p>x</p>", jobName: "INV-1" });
+  assert.strictEqual(fallbackCalls, 0);
+  const r2 = APP.printViaBridge(null, { html: "<p>x</p>", jobName: "INV-1" }, () => { fallbackCalls++; });
+  assert.strictEqual(r2.method, "fallback");
+  assert.strictEqual(fallbackCalls, 1);
+});
+
 console.log("\n" + passed + " tests passed");
