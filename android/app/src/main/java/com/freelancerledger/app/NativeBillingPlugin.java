@@ -57,11 +57,11 @@ public class NativeBillingPlugin extends Plugin {
         pendingPurchaseCall = null;
         if (call == null) return;
         int code = billingResult.getResponseCode();
-        if (code == com.android.billingclient.api.BillingResponseCode.ITEM_ALREADY_OWNED) {
+        if (code == BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED) {
             restoreInternal(call);
             return;
         }
-        if (code != com.android.billingclient.api.BillingResponseCode.OK || purchases == null) {
+        if (code != BillingClient.BillingResponseCode.OK || purchases == null) {
             call.reject("purchase_failed:" + billingResult.getDebugMessage());
             return;
         }
@@ -106,7 +106,7 @@ public class NativeBillingPlugin extends Plugin {
             }
             activity.runOnUiThread(() -> {
                 BillingResult result = billingClient.launchBillingFlow(activity, flowParams);
-                if (result.getResponseCode() != com.android.billingclient.api.BillingResponseCode.OK) {
+                if (result.getResponseCode() != BillingClient.BillingResponseCode.OK) {
                     pendingPurchaseCall = null;
                     call.reject("launch_failed:" + result.getDebugMessage());
                 }
@@ -125,7 +125,7 @@ public class NativeBillingPlugin extends Plugin {
                         .setProductType(ProductDetails.ProductType.INAPP)
                         .build(),
                 (billingResult, purchases) -> {
-                    if (billingResult.getResponseCode() != com.android.billingclient.api.BillingResponseCode.OK) {
+                    if (billingResult.getResponseCode() != BillingClient.BillingResponseCode.OK) {
                         call.reject("restore_failed:" + billingResult.getDebugMessage());
                         return;
                     }
@@ -156,13 +156,13 @@ public class NativeBillingPlugin extends Plugin {
                                 .setProductType(ProductDetails.ProductType.INAPP)
                                 .build()))
                 .build();
-        billingClient.queryProductDetailsAsync(params, (billingResult, productDetailsList) -> {
-            if (billingResult.getResponseCode() != com.android.billingclient.api.BillingResponseCode.OK
-                    || productDetailsList == null) {
+        billingClient.queryProductDetailsAsync(params, (billingResult, queryResult) -> {
+            if (billingResult.getResponseCode() != BillingClient.BillingResponseCode.OK
+                    || queryResult == null || queryResult.getProductDetailsList() == null) {
                 callback.onDetails(null);
                 return;
             }
-            for (ProductDetails details : productDetailsList) {
+            for (ProductDetails details : queryResult.getProductDetailsList()) {
                 if (PRODUCT_ID.equals(details.getProductId())) {
                     callback.onDetails(details);
                     return;
@@ -195,7 +195,7 @@ public class NativeBillingPlugin extends Plugin {
                 PluginCall pending = pendingSetupCall;
                 pendingReady = null;
                 pendingSetupCall = null;
-                if (billingResult.getResponseCode() == com.android.billingclient.api.BillingResponseCode.OK) {
+                if (billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK) {
                     if (ready != null) ready.run();
                 } else if (pending != null) {
                     pending.reject("billing_unavailable:" + billingResult.getDebugMessage());
@@ -225,7 +225,7 @@ public class NativeBillingPlugin extends Plugin {
                     .setPurchaseToken(purchase.getPurchaseToken())
                     .build();
             billingClient.acknowledgePurchase(ackParams, billingResult -> {
-                if (billingResult.getResponseCode() == com.android.billingclient.api.BillingResponseCode.OK) {
+                if (billingResult.getResponseCode() == BillingClient.BillingResponseCode.OK) {
                     resolveOwned(call);
                 } else {
                     call.reject("ack_failed:" + billingResult.getDebugMessage());
