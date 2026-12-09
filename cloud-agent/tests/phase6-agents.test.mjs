@@ -5,10 +5,11 @@ import { createServer } from "node:http";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import {
-  InMemoryStore, createVault, createPolicy, createMcpGateway, createSdkTransportFactory,
+  InMemoryStore, createVault, createPolicy, createMcpGateway,
   createAgentRegistry, createAgentRuntime, createProviderRegistry, createMockProvider,
   createTaskService, createWorkflowEngine,
 } from "../core/index.js";
+import { createSdkTransportFactory } from "../core/mcp-transport-sdk.js";
 import { createNodeCryptoAdapter, sha256HexNode, randomMasterKey } from "../core/crypto-node.js";
 
 const tests = [];
