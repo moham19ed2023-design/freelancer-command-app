@@ -37,6 +37,20 @@ if (!/bundleRelease/.test(readRel(".github/workflows/release.yml"))) {
   console.error("release workflow must run bundleRelease"); failed = true;
 }
 
+/* Offline privacy claim: no INTERNET, no Auto Backup of local financial data. */
+need("android/app/src/main/res/xml/data_extraction_rules.xml");
+need("PRIVACY.md");
+const manifest = readRel("android/app/src/main/AndroidManifest.xml");
+if (/android\.permission\.INTERNET/.test(manifest)) {
+  console.error("INTERNET permission present but app is fully offline"); failed = true;
+}
+if (!/android:dataExtractionRules="@xml\/data_extraction_rules"/.test(manifest)) {
+  console.error("manifest must reference @xml/data_extraction_rules"); failed = true;
+}
+if (!/android:allowBackup="false"/.test(manifest)) {
+  console.error('manifest must set android:allowBackup="false" (local-only data)'); failed = true;
+}
+
 const i18nCode = fs.readFileSync(path.join(root, "www/js/i18n.js"), "utf8");
 vm.runInThisContext(i18nCode, { filename: "www/js/i18n.js" });
 const ar = Object.keys(globalThis.T.ar).sort();
