@@ -1,184 +1,205 @@
-# Freelancer Ledger — Cloud AI Agent (Option B) Design
+# Freelancer Ledger — User-Owned Cloud Agent (Option B, v2)
 
-Date: 2026-12-09. Status: DRAFT PLAN — no implementation starts until the
-user approves this design and the hosting choice (see Open decisions).
-This document supersedes the "cloud sync out of scope" non-goal in
-`2026-12-09-google-play-readiness-design.md` for the agent scope only; the
-local-first financial core and the Google Play readiness work remain valid.
+Date: 2026-12-09. Status: REDESIGN DRAFT — planning only. No migrations,
+cloud resources, or worker deployments are created by this revision.
 
-## User decision (2026-12-09)
+Supersedes the centralized-Supabase design of the same date (v1, commit
+`4d39444`). The Google Play readiness decisions remain in force.
 
-Adopt a **Cloud AI Agent running 24/7 server-side**, independent of the
-Android app being open or the phone being online. The agent must support
-scheduled tasks, monitoring, a task queue with background workers, durable
-resumable task state, push notifications on completion/approval requests,
-per-user encrypted AI API keys (BYOK), OAuth for external apps, a
-policy engine gating sensitive operations, stop/cancel, and a full audit
-log — without relying on Android background execution for continuity.
+## Decision history
 
-## Verified current state (important discrepancy)
+- v1 (earlier 2026-12-09): one shared Supabase backend operated by the
+  developer, all users as tenants. **Rejected** after the business-model
+  decision below.
+- **v2 (this document): User-Owned Cloud Infrastructure.** The app is sold
+  as a one-time purchase (lifetime unlock). The developer must carry
+  **zero ongoing operating cost per user**, so there is no shared backend,
+  no developer account in the runtime path, and no developer-paid
+  resources. Each buyer runs the agent in **their own** cloud account,
+  with their own keys and their own consumption bill.
 
-Requirement 11 says "preserve the existing Supabase Auth, RLS and local
-Recovery data". **None of Supabase Auth / RLS / a recovery vault exists in
-this app today** [VERIFIED-SOURCE 2026-12-09]:
+## Non-negotiable invariants
 
-- `www/` makes no network calls (build-check forbids `http(s)://` in JS);
-  no `supabase/` directory, no server code, no fetch call sites.
-- All data is `localStorage["fc1"]` normalized by `norm()` (`www/js/state.js`),
-  with corrupt-raw preservation to `fc1.bak` and `backupCurrent()` before
-  import. That local recovery *behaviour* is what must be preserved.
-- Memory record also states: no server, no accounts, no secrets, offline-first.
+1. The shipped app never calls a developer-operated server for cloud
+   features. The only developer-published artifacts are static,
+   signed worker bundles on GitHub Releases (no serving cost to the
+   developer; GitHub hosts release assets).
+2. Cloud feature is **opt-in and OFF by default**. Local financial
+   functions (`localStorage["fc1"]`, `norm()`, `fc1.bak`) work fully
+   offline forever, unchanged. Nothing is uploaded automatically;
+   enabling sync shows an explicit confirmation with record counts.
+3. Every credential (cloud provider token, AI BYOK keys, OAuth grants,
+   push/mail keys) belongs to the user, lives in the user's cloud or in
+   Android-Keystore-wrapped storage on the user's device, and is never
+   transmitted to the developer.
+4. No developer account, API key, resource, or payment card is used by
+   the setup flow. (A developer-owned *sandbox* account may be used
+   during development testing only; the shipped app contains no
+   reference to it and cannot reach it.)
+5. The user can export everything and tear down the whole cloud
+   deployment from inside the app. Teardown must not require the
+   developer.
 
-So Auth + RLS + the cloud data plane are **net-new** (the patterns are
-proven in the sibling `hidden-tasks` project — Supabase Auth, RLS,
-AES-GCM/PBKDF2 encrypted backups — and are reused as *patterns*, not code).
-The plan schedules them explicitly (Phases 0–1) instead of assuming them.
+## Architecture
 
-## Architecture (recommended stack)
+One provider-neutral agent **core** (task state machine, policy engine,
+tools, sync protocol, vault) with two deployment adapters.
+Each installation is **single-tenant by construction** (one user, one
+cloud account): multi-tenancy/RLS machinery from v1 disappears on the
+Cloudflare path; the Supabase adapter still uses RLS with the owner's
+uid as defense in depth.
 
 ```
-Android app (local-first, unchanged core)
-  |  foreground-only sync (opt-in cloud link): push mutations with
-  |  client UUID idempotency keys, pull changelist by server_seq
+Android app (local-first core, unchanged)
+  | 1. Opt-in cloud link (foreground sync only; Keystore-wrapped tokens)
+  | 2. Setup wizard: provisions resources in the USER's account via
+  |    provider REST APIs using a user-scoped token they created
   v
-Supabase project
-  - Postgres: financial mirror tables, agent_tasks, approvals,
-    provider_keys (encrypted), audit_logs (append-only), push_tokens,
-    schedules, sync_mutations — ALL with RLS (user_id = auth.uid())
-  - Auth: email magic link / Google; OAuth 2.1 server for external apps
-    (consent UI we build; PKCE; scopes)
-  - pgmq queue `agent_tasks_queue` + pg_cron (every minute) -> pg_net
-    POST -> Edge Function `agent-worker` (claim batch, lease+heartbeat)
-  - Edge Functions: sync API, keys vault API, tasks API, approvals API,
-    notify (FCM + email fallback)
+User's own Cloudflare account (primary)          <- or Supabase (alternative)
+  - Worker "freelancer-ledger-agent"             - Edge Functions (same core)
+    (API + queue consumer + cron handler)          (API + worker)
+  - Queues: agent_tasks (durable, leased)        - pgmq queue
+  - Cron Trigger: every minute enqueue due       - pg_cron every minute
+    schedules + reap expired leases                materializes schedules
+  - D1 database: mirror data, tasks, approvals,  - Postgres tables (RLS),
+    vault ciphertexts, audit (append-only)         vault, audit
+  - Worker secrets: master key, install token    - Edge secrets (same)
         |
-        v  worker decrypts BYOK key in memory only
-  AI providers (OpenAI-compatible adapter first; Anthropic second)
-  Tools (server-side, RLS-scoped): read/draft financial tools first;
-  sensitive tools gated by Policy Engine + human approval
+        v (BYOK keys decrypted in worker memory only)
+  AI providers chosen/configured by the user
         |
         v
-  FCM push (task done / approval needed) + email fallback
+  Notifications: email first; FCM only with the user's own Firebase project
 ```
 
-Verified building blocks [VERIFIED-WEB/Context7 2026-12-09]:
-pgmq `create/read(queue, visibility_timeout, qty)` with re-delivery after
-visibility timeout; pg_cron + pg_net every-minute Edge Function invocation
-is Supabase's documented pattern; Edge Runtime constants 256MB / 400s
-wall-clock (self-hosted constants — re-verify hosted limits in Phase 0);
-Supabase Auth provides an OAuth 2.1 server (included even on Free) where
-we build the consent UI and call approve/deny; RLS requires
-`FORCE ROW LEVEL SECURITY`, `WITH CHECK` for writes, indexed tenant
-columns, and care with `SECURITY DEFINER` (owner bypass).
+Verified feasibility (2026-12-09): a whole Cloudflare Worker (code +
+bindings + cron) can be uploaded in one REST call
+`PUT /accounts/{id}/workers/scripts/{name}` (multipart metadata+code);
+D1/Queues/tokens are account-scoped API resources a scoped token can
+manage. Supabase projects can be created and Edge Functions/SQL applied
+via the Management API with a personal access token — but that token is
+account-broad, so the Supabase path is guided-manual by default with an
+optional token-assisted mode (see Threat model).
 
-## Why this stack
+## Self-Service Cloud Setup (buyer experience)
 
-- **Continuity lives in Postgres**, not on the phone: queue messages,
-  task rows, checkpoints and audit are durable server-side. A dead
-  worker loses only its lease; visibility timeout re-delivers the task.
-- **One platform** for DB + Auth + RLS + queue + cron + functions keeps
-  the free/cheap tier coherent and avoids stitching three vendors.
-- **Exit ramps are designed in**: the worker is a thin consumer of pgmq
-  + Postgres tables; Phase 4 can extract the same worker contract to a
-  Fly.io machine ($2.19/mo at 256MB) if long-running agent loops outgrow
-  Edge limits, without changing the task schema.
+```
+[Settings] Enable cloud agent (off by default)
+  -> Warning screen: runs in YOUR account, costs are yours, limits shown
+  -> Choose provider:  Cloudflare (recommended) | Supabase (alternative)
+  -> MANUAL (browser, ~3 min): create/log in to provider account
+       (App opens the provider signup; payment card only if the user
+        later chooses a paid tier — never requested by the app)
+  -> MANUAL approval: create a scoped API token
+       (App deep-links to the token page; recommended scopes listed in-app:
+        Cloudflare: Workers Scripts Edit + D1 Edit + Queues Edit,
+        scoped to the single account. Supabase: create project manually,
+        then optionally a personal access token for one-click deploy)
+  -> Paste token + Account ID in app   [token wrapped by Android Keystore]
+  -> AUTO: app creates D1/Queue (CF) or applies migrations (Supabase),
+     uploads the bundled signed worker, sets cron/schedules + secrets
+     (master key generated on-device, sent once over TLS to the user's
+     own provider API), health-checks the worker endpoint
+  -> MANUAL: paste AI provider key(s) in app -> sent only to user's worker
+  -> Done: tests the link, shows endpoint + monthly free-estimate card
+```
 
-## Alternatives considered
+Automation matrix:
 
-| Option | Cost shape (verified 2026-12-09) | Trade-off |
+| Fully automatic (given the user's token) | Requires the user (app guides, cannot do) |
+|---|---|
+| Create D1 DB / Queue (CF) or apply SQL migrations (Supabase API) | Create the provider account; accept provider ToS |
+| Upload worker bundle + bindings + cron trigger | Create/approve the scoped API token (dashboard click) |
+| Set worker secrets (generated master key, install token) | Add payment card **only if** they choose a paid tier |
+| Health check, schema init, version reporting | Create AI provider account + API key itself |
+| Later: one-tap worker update + rollback (Phase 4 mechanism) | Firebase project (optional push, Phase 4) |
+
+## Update mechanism (no developer server)
+
+1. Developer publishes each worker release as a GitHub Release asset:
+   bundle + SHA-256 + detached signature (developer release signing key;
+   the *public* verify key is pinned in the app — it grants nothing).
+2. In-app "Update cloud agent": app queries the public GitHub Releases
+   API, downloads the bundle, verifies signature+hash, deploys to the
+   user's provider with their scoped token, runs idempotent migrations,
+   and health-checks. Cloudflare script versions give native rollback;
+   the app offers one-tap rollback to the previous bundle.
+3. The worker reports its version at `GET /health`; the app shows
+   "cloud: vX (app bundle: vY)" so drift is visible.
+
+## Credential protection (requirement 12)
+
+- Provider tokens at rest on the phone: **Android Keystore-wrapped**
+  AES-GCM via a small native plugin (same pattern as NativeFiles/
+  NativeBilling); never plaintext in `localStorage`, never logged,
+  masked input with clipboard-clear guidance after paste.
+- Least privilege: Cloudflare scoped token limited to one account and
+  the three permission groups above. Supabase PAT guidance: create for
+  setup, **delete it in the dashboard when setup finishes** (app offers
+  the deep link); updates ask the user to mint a fresh one — a stored
+  long-lived PAT is explicitly warned against.
+- AI keys: encrypted per-record (AES-GCM, random salt/nonce) in the
+  user's own D1/Postgres vault; master key is a worker secret generated
+  during setup; plaintext exists only in worker memory during a call.
+- Worker endpoints are public URLs (workers.dev): every route requires
+  the per-installation bearer token (hashed at rest, rotatable in-app);
+  rate-limited; no unauthenticated route except a token-less health stub.
+- Setup/update traffic is TLS to the provider's API domain only; the app
+  never sends provider tokens to any other host (enforced by an allowlist
+  check in the setup client + build-check).
+
+## Provider comparison (verified 2026-12-09; re-verify at implementation)
+
+| Axis | Cloudflare (primary) | Supabase (alternative) |
 |---|---|---|
-| **A. Supabase + pgmq + Edge worker (RECOMMENDED)** | Free $0 (500MB DB, 50k MAU, 500k Edge invocations) but projects **pause after 1 week inactivity**; Pro $25/mo never pauses, 8GB disk, daily backups | Pause risk on Free breaks 24/7 unless cron writes count as activity [ASSUMPTION — Phase 0 must verify]. Pro removes the risk. |
-| B. Cloudflare Workers + Queues | Free: 100k req/day, 10ms CPU/invocation, Queues 10k ops/day, 24h retention. Paid $5/mo min: 10M req, 1M queue ops included | Cheapest at scale, but Auth/RLS/Postgres must be added (Neon/Supabase) anyway; 24h free queue retention is too short for durable tasks. |
-| C. Fly.io always-on worker + managed Postgres | Machine shared-cpu-1x 256MB $2.19/mo; Managed Postgres Developer $4/mo (pauses after 15min idle); Free plan includes $5/mo usage with card | Best for long/streaming agent loops; more ops (Docker, secrets, deploys) than serverless. Design keeps this as Phase-4 extraction path. |
-| D. Managed queue (QStash/Inngest) | QStash Free: 1,000 msgs/day, 10 schedules, 15min responses. PAYG $1/100k msgs | Fastest to build; a 1-minute schedule alone burns 1,440 msgs/day > free tier. Per-message pricing grows with retries. |
+| Deploy automation | Worker+D1+Queue+cron in REST calls with a scoped token | Project creation needs org slug + DB password via Management API; SQL/functions deployable via API, but PAT is account-broad |
+| Auth built-in | None (single-tenant install token; optional Access) | Full Auth (magic link/Google/OAuth server) included |
+| Free tier | Workers 100k req/day, 10ms CPU/invocation; Queues 10k ops/day, **24h retention**; D1 5M reads/100k writes per day, 5GB | 500MB DB, 50k MAU, 500k Edge invocations; **projects pause after 1 week inactivity** |
+| Paid floor (user's bill) | Workers Paid **$5/mo**: 10M req, 30M CPU-ms, Queues 1M ops incl., 4–14d retention | Pro **$25/mo**: 8GB disk, never pauses, daily backups |
+| Agent fit | Cron+Queue consumer in one worker; CPU limits need lean per-invocation work (LLM waits are wall-time, not CPU) | pgmq leases + 400s Edge wall-clock (verify hosted) fit longer steps; Postgres familiarity |
+| Update/rollback | Native script versions + API rollback | Function redeploy via API; rollback = redeploy previous bundle |
+| Lock-in exit | Core is portable; D1 SQL is SQLite dialect | Core portable; Postgres schema richest |
 
-## Data & sync design
+Verdict: **Cloudflare primary** (scoped tokens + $5 paid floor + one-call
+deploy), Supabase alternative for users who prefer managed Postgres/Auth
+and accept PAT handling or $25/mo. Both are documented in-app with the
+user's own costs before they choose — never presented as "free forever".
 
-- Cloud mirror tables mirror the existing entities (clients, projects,
-  documents, payments, settings subset, profile) with
-  `id` (client-generated UUID), `user_id`, `server_seq` (monotonic
-  changelist), `updated_at`, `deleted_at` tombstones.
-- Money rule inherited unchanged: payment FX snapshots
-  (`convertedMinor`, `fxRateToBase`) are **immutable** — agent tools may
-  read them, never rewrite them.
-- Push: mutations carry `mutation_id` (UUID, unique per user) stored in a
-  `sync_mutations` ledger; replays are no-ops. Pull: `server_seq > cursor`
-  batches applied through the existing `norm()`-equivalent validation on
-  the client; corrupt payloads are preserved locally (`fc1.bak` behaviour
-  must survive — sync never overwrites unparseable local data silently).
-- Conflicts: per-entity last-writer-wins by `(updated_at, server_seq)`
-  with tombstone precedence; divergences surface in an in-app sync log.
-  (Full CRDT/OT is over-engineering for a single-user ledger.)
+## Per-user cost model (developer's cost: $0 in all rows)
 
-## Task system design (requirements 2, 3, 4, 6, 10)
+| Scenario | User pays provider | Notes |
+|---|---|---|
+| Cloudflare Free | $0 | Watch: 10ms CPU/invocation, queue retention 24h, 10k queue ops/day ≈ ~3,300 task deliveries/day max |
+| Cloudflare Paid | $5/mo/user | When they need 5-min CPU, longer retention, or volume |
+| Supabase Free | $0 | Watch: 500MB DB, possible pause (Phase 0 of v1 must be re-verified per-user; cron writes may count as activity [ASSUMPTION]) |
+| Supabase Pro | $25/mo/user | No pause, backups |
+| AI usage (BYOK) | User's provider bill | The app estimates per-task usage from provider counters; it never routes through developer keys |
+| Push/email | $0 FCM with user's Firebase; email via user's own SMTP-key provider | Email-only is the default path |
 
-- `agent_tasks`: type, payload JSONB, status
-  (`queued|running|waiting_approval|paused|cancelling|succeeded|failed|cancelled|dead_letter`),
-  priority, `scheduled_at`, `idempotency_key` (unique per user),
-  attempts/max_attempts, lease holder + fencing version, checkpoint JSONB
-  (completed step ids + intermediate results), result/error JSONB.
-- Lifecycle: enqueue (API/schedule) → pgmq message → worker claims with
-  visibility-timeout lease → heartbeat extends lease per step → checkpoint
-  after every tool step → done, or lease expiry → redelivery (resume
-  skips checkpointed idempotent steps) → after max_attempts → dead_letter
-  + audit + notification.
-- Stop/cancel: user sets cancel flag; worker checks it at every step
-  boundary and before every write; fencing version prevents a zombie
-  worker (lease expired, task re-claimed) from writing stale results —
-  writes are conditional on `version = claimed_version`.
-- Schedules: `agent_schedules` rows materialized into tasks by pg_cron;
-  each materialization uses a deterministic idempotency key
-  (`schedule_id + slot_time`) so a double-fired cron cannot double-run.
+## Threat model (summary; full version in Phase 0 deliverable)
 
-## Policy Engine & approvals (requirements 5, 9, 10)
+| Asset | Threat | Mitigation | Test |
+|---|---|---|---|
+| Provider token on device | Theft from localStorage/logs | Keystore wrap, masked paste + clipboard clear, scoped token, rotation/revoke guidance | Static scan + log canary; Keystore unwrap fails with wrong key |
+| Provider token in transit | Leak to wrong host | Allowlisted API hosts only; TLS; no analytics | Network capture test in setup E2E |
+| Update bundle | Tampered worker code | Signature+hash verify with pinned public key; HTTPS from GitHub | Tampered-bundle fixture must refuse deploy |
+| Worker endpoint | Stranger calls API/tasks | Per-install bearer (hashed), rate limit, no public actions | Unauthenticated probe matrix returns 401 |
+| AI keys | Exfiltration via logs/prompts | Vault encryption, redaction, keys never in task payloads | Canary key search across logs/audit/results |
+| Agent actions | Injection via client notes → sensitive tool | Policy engine default-deny sensitive, payload-bound approvals | Injection corpus test (Phase 3 of v1 plan, retained) |
+| Setup hijack | Malicious deep link/token page | Show expected domain before opening browser; no auto-approve | UX checklist review |
 
-- Tool risk classes: `read` (auto), `draft` (auto, audited; creates
-  drafts only), `sensitive` (send invoice/reminder, delete/archive,
-  bulk export, change prices, any payment-affecting write) → approval.
-- Default policy: sensitive denied without approval; approvals expire
-  (default 72h, configurable); approval binds to the exact tool-call
-  payload hash — editing the payload re-triggers approval.
-- Budgets: per-user daily token/cost caps, per-task caps; exceeding a cap
-  pauses the task into `waiting_approval` (never silently continues).
-- Data-egress rules: client PII leaves to the model only for task types
-  that declare it; notes/free-text from clients are passed as *data* with
-  instruction hierarchy (system > policy > user > tool output) and are
-  redaction-scanned in step logs.
-- Audit: append-only `audit_logs` (actor user/agent/system/oauth-client,
-  action, entity, payload hash, decision, device/IP, timestamp). No
-  UPDATE/DELETE grants for app roles; exports are themselves audited.
+## Phases (summary — details in the plan file)
 
-## Keys & OAuth (requirements 7, 8)
+0. Core contract + Cloudflare adapter reference worker (local tests; no account needed) + threat model + live cost sheet.
+1. In-app Self-Service Setup for Cloudflare (token → provision → deploy → health), Keystore secure store, teardown.
+2. Cloud data plane on the user's D1 (single-tenant schema, sync API, BYOK vault) + Android foreground sync.
+3. Agent runtime + Policy Engine + approvals on the shared core (CF deployment).
+4. Notifications (email-first, optional per-user FCM) + signed update/rollback mechanism + Supabase adapter as alternative target.
+5. Per-user cost display, export-all/teardown polish, privacy/Play updates, fresh-account rehearsal on both providers.
 
-- BYOK storage: per-record AES-GCM (random salt+nonce per key row),
-  ciphertext in Postgres, master key only in Edge Function secrets
-  (env), key-version column for rotation. APIs return masked hint
-  (provider + last 4) only; plaintext exists only in worker memory
-  during a provider call and is never logged (canary-tested).
-- OAuth for external apps: Supabase Auth OAuth 2.1 server + our consent
-  page; scopes split privileges, e.g. `finance.read`, `tasks.read`,
-  `tasks.write`, `approvals.decide`. A read-scoped token must fail
-  approval endpoints (tested). PKCE required; refresh rotation on.
-- FCM: Capacitor push plugin + `google-services.json` (user's Firebase
-  project) arrive in Phase 4; approvals also send email so a dead phone
-  never blocks the queue. Push is a *notification channel*, never the
-  continuity mechanism.
+## Open decisions before any implementation
 
-## Non-goals
-
-- No agent authority over money movement (no payments processing, no
-  sending on behalf without approval, no price changes).
-- No multi-user/shared workspaces in v1 of the agent (single user per
-  workspace; schema keeps `user_id` for later teams).
-- No Android background guarantees — the phone only syncs in foreground
-  and receives pushes; all continuity is server-side.
-
-## Open decisions before Phase 0 implementation
-
-1. Confirm Supabase (recommended) vs Cloudflare/Fly split.
-2. Launch providers: OpenAI-compatible only, or +Anthropic in Phase 3?
-3. Firebase project (user-owned) creation timing for Phase 4.
-4. Email sender (domain + SMTP) for approval mail.
-5. Cloud-link default: opt-in OFF (recommended — preserves today's
-   Play privacy claims until the user enables it; enabling it requires
-   the PRIVACY.md/Data-safety updates in Phase 5).
+1. Confirm Cloudflare-primary + Supabase-alternative (this document).
+2. Developer release-signing key custody (offline private key; public key pinned in app).
+3. Email sending for approvals: user's own provider key (Resend/Postmark/SMTP) — choose at Phase 4.
+4. Whether the Supabase adapter ships in v1 of the cloud feature or Phase 4 (recommended: Phase 4).

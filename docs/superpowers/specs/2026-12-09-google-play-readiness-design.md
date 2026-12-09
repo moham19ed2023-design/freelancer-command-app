@@ -9,8 +9,10 @@ Status: DRAFT — awaiting user approval before any product-code change (brainst
 > Cloud AI Agent (Option B). The "cloud sync out of scope" non-goal below
 > is superseded for that scope by
 > `2026-12-09-cloud-ai-agent-design.md` + plan
-> `../plans/2026-12-09-cloud-ai-agent.md`. The local-first core and Play
-> readiness decisions in this document remain in force.
+> `../plans/2026-12-09-cloud-ai-agent.md` (v2: user-owned cloud, no
+> developer-operated backend — the centralized v1 model was rejected for
+> one-time-purchase economics). The local-first core and Play readiness
+> decisions in this document remain in force.
 
 ## Intent and why
 
