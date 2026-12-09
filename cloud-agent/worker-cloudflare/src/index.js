@@ -12,6 +12,7 @@ import { createWorkflowEngine } from "../../core/engine.js";
 import { validateWorkflow, IntegrityError } from "../../core/workflows.js";
 import { stableStringify } from "../../core/util.js";
 import { D1Store } from "./d1-store.js";
+import { secureCompare } from "../../core/nodes-builtin.js";
 
 export const WORKER_VERSION = "phase4-cloudflare-v1";
 
@@ -25,14 +26,6 @@ async function sha256Hex(text) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
-function secureCompare(a, b) {
-  const sa = String(a || ""), sb = String(b || "");
-  let diff = sa.length ^ sb.length;
-  const len = Math.max(sa.length, sb.length);
-  for (let i = 0; i < len; i++) diff |= (sa.charCodeAt(i) || 0) ^ (sb.charCodeAt(i) || 0);
-  return diff === 0;
-}
-
 export function createWebCryptoAdapter(masterKeyB64) {
   let keyPromise = null;
   async function key() {

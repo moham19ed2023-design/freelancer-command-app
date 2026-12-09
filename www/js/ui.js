@@ -119,7 +119,7 @@
       "<button class=\"btn primary\" type=\"submit\">" + esc(t(state, "continueSetup")) + "</button></form>";
   }
 
-  function settingsHtml(state) {
+  function settingsHtml(state, cloudCfg) {
     var rates = Object.keys(state.settings.fxRatesManual || {}).map(function (cur) {
       var e = state.settings.fxRatesManual[cur];
       return "<div class=\"row-between\"><span>" + esc(cur) + " → " + esc(state.settings.baseCurrency) + ": " + esc(e.rateToBase) +
@@ -147,6 +147,10 @@
         "<button type=\"button\" class=\"btn primary\" data-action=\"buy-lifetime\">" + esc(t(state, "buyLifetime")) + "</button>" +
         "<button type=\"button\" class=\"btn\" data-action=\"restore-purchases\">" + esc(t(state, "restorePurchases")) + "</button></div>") +
       "</section>" +
+      "<section class=\"card\"><h2>" + esc(t(state, "cloudSection")) + "</h2>" +
+      "<p class=\"muted\">" + esc(cloudCfg && cloudCfg.endpoint ? (t(state, "cloudLinked") + ": " + cloudCfg.endpoint) : t(state, "cloudNotLinked")) + "</p>" +
+      "<div class=\"btn-row\"><a class=\"btn small\" href=\"#/cloud-setup\">" + esc(t(state, "setupCloud")) + "</a>" +
+      "<button type=\"button\" class=\"btn small\" data-action=\"sync-cloud\"" + (cloudCfg && cloudCfg.endpoint ? "" : " disabled") + ">" + esc(t(state, "syncCloud")) + "</button></div></section>" +
       "<section class=\"card\"><h2>" + esc(t(state, "manualRates")) + "</h2>" + rates +
       "<form id=\"form-rate\" class=\"form inline-form\">" +
       "<select name=\"currency\" aria-label=\"" + esc(t(state, "currency")) + "\">" + currencyOptions("USD") + "</select>" +
@@ -464,6 +468,11 @@
       "<button class=\"btn primary\" type=\"submit\">" + esc(t(state, "createWorkflow")) + "</button></form>" + cards;
   }
 
+  function cloudSetupShellHtml(state) {
+    return "<a class=\"back-link\" href=\"#/settings\">" + esc(t(state, "settings")) + "</a>" +
+      "<div id=\"cloud-setup-root\"><p class=\"card muted\">" + esc(t(state, "builderLoading")) + "</p></div>";
+  }
+
   function builderShellHtml(state, workflowId) {
     return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
       "<div id=\"builder-root\" data-workflow-id=\"" + esc(workflowId) + "\"><p class=\"card muted\">" + esc(t(state, "builderLoading")) + "</p></div>";
@@ -509,5 +518,6 @@
     documentsHtml: documentsHtml, documentFormHtml: documentFormHtml, documentDetailHtml: documentDetailHtml,
     itemRowHtml: itemRowHtml, incomeHtml: incomeHtml, paymentFormHtml: paymentFormHtml, navHtml: navHtml,
     workflowsHtml: workflowsHtml, builderShellHtml: builderShellHtml, workflowExecutionsHtml: workflowExecutionsHtml,
+    cloudSetupShellHtml: cloudSetupShellHtml,
   };
 })();

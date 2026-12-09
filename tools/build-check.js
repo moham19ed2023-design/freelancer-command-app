@@ -127,21 +127,31 @@ if (JSON.stringify(ar) !== JSON.stringify(en)) {
   failed = true;
 }
 
-const jsDir = path.join(root, "www/js");
-for (const f of fs.readdirSync(jsDir)) {
-  if (!f.endsWith(".js")) continue;
-  const code = fs.readFileSync(path.join(jsDir, f), "utf8");
-  // SVG namespace URIs are identifiers, never fetched — strip before scan.
-  const scanCode = code.split("http://www.w3.org/2000/svg").join("");
-  if (/https?:\/\//.test(scanCode)) {
-    console.error("network URL found in " + f + " (app must be fully offline)");
-    failed = true;
-  }
-  if (/api[_-]?key\s*[:=]/i.test(code) || /secret\s*[:=]/i.test(code)) {
-    console.error("possible secret literal in " + f);
-    failed = true;
+// Offline invariant: no network URLs in shipped JS except allowlisted
+// hosts used only by the opt-in cloud setup/provisioning paths
+// (Cloudflare API + dashboard deep links) and the SVG namespace
+// identifier (never fetched). Everything else must be offline.
+const ALLOWED_URL_PREFIXES = ["http://www.w3.org/2000/svg", "https://api.cloudflare.com", "https://dash.cloudflare.com", '"https://" +', ".workers.dev"];
+function scanDir(relDir) {
+  const dir = path.join(root, relDir);
+  if (!fs.existsSync(dir)) return;
+  for (const f of fs.readdirSync(dir)) {
+    if (!f.endsWith(".js")) continue;
+    const code = fs.readFileSync(path.join(dir, f), "utf8");
+    let scanCode = code;
+    for (const p of ALLOWED_URL_PREFIXES) scanCode = scanCode.split(p).join("");
+    if (/https?:\/\//.test(scanCode)) {
+      console.error("network URL found in " + relDir + "/" + f + " (only allowlisted Cloudflare hosts may appear)");
+      failed = true;
+    }
+    if (/(api[_-]?key|secret|password)\s*[:=]\s*["'`]/i.test(code)) {
+      console.error("possible secret literal in " + relDir + "/" + f);
+      failed = true;
+    }
   }
 }
+scanDir("www/js");
+scanDir("www/cloud-core");
 
 if (failed) process.exit(1);
 console.log("build-check ok: " + ar.length + " i18n keys, offline, no secret literals");

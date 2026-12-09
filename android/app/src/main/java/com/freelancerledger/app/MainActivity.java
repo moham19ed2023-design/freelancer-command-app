@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NativeFilesPlugin.class);
         registerPlugin(NativeBillingPlugin.class);
+        registerPlugin(NativeSecureStorePlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

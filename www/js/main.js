@@ -40,7 +40,8 @@
     } else if (seg[0] === "income") {
       if (seg[1] === "new") name = "payment-new";
       else name = "income";
-    } else if (seg[0] === "workflows") {
+    } else if (seg[0] === "cloud-setup") name = "cloud-setup";
+    else if (seg[0] === "workflows") {
       if (seg[1]) {
         id = seg[1];
         name = seg[2] === "build" ? "workflow-build" : seg[2] === "executions" ? "workflow-executions" : "workflows";
@@ -360,6 +361,15 @@
     });
   }
 
+  function loadCloudPublic() {
+    try {
+      var raw = localStorage.getItem("fcCloud1");
+      if (!raw) return null;
+      var cfg = JSON.parse(raw);
+      return cfg && cfg.endpoint ? { endpoint: cfg.endpoint, workerVersion: cfg.workerVersion || null, scriptName: cfg.scriptName || null } : null;
+    } catch (e) { return null; }
+  }
+
   function loadWorkflowLibrary() {
     try {
       var raw = localStorage.getItem("fcw1");
@@ -404,7 +414,8 @@
         case "workflows": html = UI().workflowsHtml(state, loadWorkflowLibrary()); break;
         case "workflow-build": html = UI().builderShellHtml(state, route.id); break;
         case "workflow-executions": html = UI().workflowExecutionsHtml(state, loadWorkflowLibrary(), route.id); break;
-        case "settings": html = UI().settingsHtml(state); break;
+        case "cloud-setup": html = UI().cloudSetupShellHtml(state); break;
+        case "settings": html = UI().settingsHtml(state, loadCloudPublic()); break;
         default: html = UI().dashboardHtml(state);
       }
     }
@@ -630,6 +641,23 @@
           showToast(tr(action === "buy-lifetime" ? "purchaseFailed" : "noPurchaseFound"));
         }
       }).catch(function () { showToast(tr("purchaseFailed")); });
+      return;
+    }
+    if (action === "sync-cloud") {
+      (async function () {
+        try {
+          var client = globalThis.FCCloudClient.defaultCloudClient();
+          var rawDb = {};
+          try { rawDb = JSON.parse(localStorage.getItem("fcw1") || "{}"); } catch (e2) { rawDb = {}; }
+          var localDb = { workflows: rawDb.workflows || [], versions: rawDb.versions || [], executions: rawDb.executions || [] };
+          await client.syncDefinitions(localDb);
+          var cloud = await client.pullDefinitions();
+          var merged = globalThis.FCCloudClient.mergeCloudIntoLocal(rawDb, cloud);
+          localStorage.setItem("fcw1", JSON.stringify(merged.db));
+          showToast(tr("syncDone"));
+          render();
+        } catch (e3) { showToast(tr("cloudNotLinked")); }
+      })();
       return;
     }
     if (action === "export-json") {

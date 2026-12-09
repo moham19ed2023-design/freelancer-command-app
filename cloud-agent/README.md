@@ -66,6 +66,24 @@ npm test             # existing Android-app suite (unchanged, 40 tests)
   Memory-only until Phase 4.
 - Run: `npm run test:cloud` (19 + 13 + 12 tests).
 
+## Phase 4 (Cloudflare binding — user-owned)
+
+- `core/provisioning.js` — Cloudflare REST provisioner (verify token →
+  D1 → Queue → schema → worker upload → cron → secrets → health),
+  idempotent/resumable; teardown deletes only app-created resources.
+- `worker-cloudflare/src/index.js` — authenticated Worker API
+  (workflows/versions/executions/tasks/approvals/sync) over the same
+  engine; queue + scheduled handlers run real executions in chunks.
+- `tools/build-worker-bundle.mjs` — single-file worker bundle
+  (`dist/worker.js` + `www/cloud-worker-bundle.js` + schema asset).
+- Android: `NativeSecureStorePlugin` (Keystore-wrapped secrets),
+  cloud setup wizard (`www/js/cloud-setup-main.js`), cloud client
+  (`www/js/cloud-client.js`: sync import/merge, publish-and-run polling),
+  Settings cloud card, builder Local/Cloud run selector.
+- Tests: `tests/phase4-d1.test.mjs`, `phase4-worker.test.mjs`,
+  `phase4-cloud.test.mjs` (fake CF API + bundle import + client/worker
+  integration). No real account is contacted by tests.
+
 ## Deliberately not in Phase 0
 
 - No real MCP SDK transport (gateway consumes an injected transport

@@ -135,7 +135,12 @@ async function mountBuilder(workflowId) {
   const importLabel = el("label", "btn small file-btn", tr("importWorkflow"));
   const importInput = el("input"); importInput.type = "file"; importInput.accept = "application/json,.json"; importInput.hidden = true;
   importLabel.appendChild(importInput);
-  toolbar.append(back, nameInput, savedAt, publishBtn, runBtn, versionsBtn, exportBtn, importLabel);
+  const runLoc = el("select", "btn small");
+  runLoc.setAttribute("aria-label", tr("runLocation"));
+  for (const [val, key] of [["local", "localRun"], ["cloud", "cloudRun"]]) {
+    const o = el("option", null, tr(key)); o.value = val; runLoc.appendChild(o);
+  }
+  toolbar.append(back, nameInput, savedAt, publishBtn, runBtn, runLoc, versionsBtn, exportBtn, importLabel);
 
   const versionsPanel = el("div", "card builder-panel"); versionsPanel.hidden = true;
   const layout = el("div", "builder-layout");
@@ -495,6 +500,13 @@ async function mountBuilder(workflowId) {
   publishBtn.addEventListener("click", () => { publish().catch((e) => { savedAt.textContent = String(e && e.message || e); }); }, { signal });
   runBtn.addEventListener("click", async () => {
     try {
+      if (runLoc.value === "cloud") {
+        const client = globalThis.FCCloudClient.defaultCloudClient();
+        const localDb = JSON.parse(localStorage.getItem("fcw1") || "{}");
+        const done = await client.publishAndRun({ localDb, workflowId, graph: publishableGraph(), label: "Builder test run", triggerInput: {} });
+        renderRunPanel(done);
+        return;
+      }
       const pub = await publish("Test run", true);
       if (!pub) return;
       const exec = await engine.createExecution({ workflowId, owner: "local", triggerInput: {} });
