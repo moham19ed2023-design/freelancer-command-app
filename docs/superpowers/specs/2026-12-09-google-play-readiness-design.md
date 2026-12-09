@@ -5,6 +5,13 @@ Repo: https://github.com/moham19ed2023-design/freelancer-command-app
 Local clone: `/data/data/com.termux/files/home/Workspace/freelancer-command-app`
 Status: DRAFT — awaiting user approval before any product-code change (brainstorming hard gate).
 
+> **Supersession note (2026-12-09):** the user later decided on a 24/7
+> Cloud AI Agent (Option B). The "cloud sync out of scope" non-goal below
+> is superseded for that scope by
+> `2026-12-09-cloud-ai-agent-design.md` + plan
+> `../plans/2026-12-09-cloud-ai-agent.md`. The local-first core and Play
+> readiness decisions in this document remain in force.
+
 ## Intent and why
 
 Turn the existing offline Arabic/RTL freelancer MVP (clients, projects,
