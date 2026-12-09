@@ -1,0 +1,174 @@
+// Cloudflare D1 repository adapter implementing the Phase-0 repository
+// interface (see cloud-agent/core/contracts.js) with SQLite dialect.
+// Single-tenant by deployment: no user_id scoping is needed inside one
+// user's account, but user_id columns are kept for schema parity with
+// the Supabase adapter.
+import { UniqueViolation, NotFoundError } from "../../core/contracts.js";
+
+function js(v) { return v == null ? null : JSON.stringify(v); }
+function pj(v) { return v == null ? null : JSON.parse(v); }
+function b(v) { return v ? 1 : 0; }
+
+function taskRow(t) {
+  return [t.id, t.userId, t.type, js(t.payload || {}), t.status, t.scheduledAt, t.idempotencyKey,
+    t.attempts || 0, t.maxAttempts || 3, t.version || 1, t.leaseOwner || null, t.leaseExpiresAt || null,
+    js(t.checkpoint || { steps: {} }), js(t.result ?? null), t.error || null, t.approvalId || null, t.createdAt, t.updatedAt];
+}
+function rowTask(r) {
+  if (!r) return null;
+  return {
+    id: r.id, userId: r.user_id, type: r.type, payload: pj(r.payload_json), status: r.status,
+    scheduledAt: r.scheduled_at, idempotencyKey: r.idempotency_key, attempts: r.attempts,
+    maxAttempts: r.max_attempts, version: r.version, leaseOwner: r.lease_owner,
+    leaseExpiresAt: r.lease_expires_at, checkpoint: pj(r.checkpoint_json), result: pj(r.result_json),
+    error: r.error, approvalId: r.approval_id, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+const TASK_COLS = "id,user_id,type,payload_json,status,scheduled_at,idempotency_key,attempts,max_attempts,version,lease_owner,lease_expires_at,checkpoint_json,result_json,error,approval_id,created_at,updated_at";
+
+export class D1Store {
+  constructor(db) { if (!db) throw new Error("D1Store requires a D1 binding"); this.db = db; }
+  stmt(sql, ...args) { return this.db.prepare(sql).bind(...args); }
+
+  async insertTask(task) {
+    try {
+      await this.stmt(`INSERT INTO agent_tasks (${TASK_COLS}) VALUES (${"?, ".repeat(18).slice(0, -2)})`, ...taskRow(task)).run();
+    } catch (e) {
+      if (/unique|constraint/i.test(String(e && e.message))) throw new UniqueViolation("duplicate task/idempotency key");
+      throw e;
+    }
+    return this.getTask(task.id);
+  }
+  async getTask(id) { return rowTask(await this.stmt(`SELECT ${TASK_COLS} FROM agent_tasks WHERE id=?`, id).first()); }
+  async listTasks({ status, limit = 50 } = {}) {
+    const sql = status
+      ? `SELECT ${TASK_COLS} FROM agent_tasks WHERE status=? ORDER BY scheduled_at LIMIT ?`
+      : `SELECT ${TASK_COLS} FROM agent_tasks ORDER BY scheduled_at LIMIT ?`;
+    const res = await (status ? this.stmt(sql, status, limit) : this.stmt(sql, limit)).all();
+    return (res.results || []).map(rowTask);
+  }
+  async updateTaskIfVersion(id, expectedVersion, patch) {
+    const cur = await this.getTask(id);
+    if (!cur || cur.version !== expectedVersion) return null;
+    const next = { ...cur, ...patch, version: cur.version + 1, updatedAt: patch.updatedAt || cur.updatedAt };
+    const r = await this.stmt(
+      `UPDATE agent_tasks SET payload_json=?,status=?,scheduled_at=?,attempts=?,max_attempts=?,version=?,lease_owner=?,lease_expires_at=?,checkpoint_json=?,result_json=?,error=?,approval_id=?,updated_at=? WHERE id=? AND version=?`,
+      js(next.payload || {}), next.status, next.scheduledAt, next.attempts, next.maxAttempts, next.version,
+      next.leaseOwner, next.leaseExpiresAt, js(next.checkpoint || { steps: {} }), js(next.result ?? null),
+      next.error, next.approvalId, next.updatedAt, id, expectedVersion).run();
+    if (!r || !r.meta || r.meta.changes !== 1) return null;
+    return next;
+  }
+
+  async insertApproval(a) {
+    await this.stmt(`INSERT INTO approvals (id,user_id,bridge_id,tool_name,payload_hash,status,expires_at,created_at,decided_at) VALUES (?,?,?,?,?,?,?,?,?)`,
+      a.id, a.userId, a.bridgeId || null, a.toolName, a.payloadHash, a.status, a.expiresAt || null, a.createdAt, a.decidedAt || null).run();
+    return this.getApproval(a.id);
+  }
+  async getApproval(id) {
+    const r = await this.stmt(`SELECT id,user_id,bridge_id,tool_name,payload_hash,status,expires_at,created_at,decided_at FROM approvals WHERE id=?`, id).first();
+    return r ? { id: r.id, userId: r.user_id, bridgeId: r.bridge_id, toolName: r.tool_name, payloadHash: r.payload_hash, status: r.status, expiresAt: r.expires_at, createdAt: r.created_at, decidedAt: r.decided_at } : null;
+  }
+  async updateApproval(id, patch) {
+    const cur = await this.getApproval(id);
+    if (!cur) throw new NotFoundError("approval not found");
+    const next = { ...cur, ...patch };
+    await this.stmt(`UPDATE approvals SET status=?,decided_at=? WHERE id=?`, next.status, next.decidedAt || null, id).run();
+    return next;
+  }
+
+  async appendAudit(e) {
+    await this.stmt(`INSERT INTO audit_logs (id,at,actor,action,task_id,bridge_id,detail_json) VALUES (?,?,?,?,?,?,?)`,
+      e.id, e.at, e.actor, e.action, e.taskId || null, e.bridgeId || null, js(e.detail ?? null)).run();
+    return e;
+  }
+  async updateAudit() { throw new Error("audit_log is append-only"); }
+  async deleteAudit() { throw new Error("audit_log is append-only"); }
+  async listAudit({ taskId, limit = 100 } = {}) {
+    const res = await (taskId
+      ? this.stmt(`SELECT * FROM audit_logs WHERE task_id=? ORDER BY at LIMIT ?`, taskId, limit)
+      : this.stmt(`SELECT * FROM audit_logs ORDER BY at LIMIT ?`, limit)).all();
+    return (res.results || []).map((r) => ({ id: r.id, at: r.at, actor: r.actor, action: r.action, taskId: r.task_id, bridgeId: r.bridge_id, detail: pj(r.detail_json) }));
+  }
+
+  async putCredential(c) {
+    await this.stmt(`INSERT INTO credentials (id,owner_kind,owner_id,label,hint,nonce_b64,ciphertext_b64,key_version,created_at) VALUES (?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET label=excluded.label,hint=excluded.hint,nonce_b64=excluded.nonce_b64,ciphertext_b64=excluded.ciphertext_b64,key_version=excluded.key_version`,
+      c.id, c.ownerKind, c.ownerId, c.label, c.hint, c.nonceB64, c.ciphertextB64, c.keyVersion, c.createdAt).run();
+    return this.getCredential(c.id);
+  }
+  async getCredential(id) {
+    const r = await this.stmt(`SELECT * FROM credentials WHERE id=?`, id).first();
+    return r ? { id: r.id, ownerKind: r.owner_kind, ownerId: r.owner_id, label: r.label, hint: r.hint, nonceB64: r.nonce_b64, ciphertextB64: r.ciphertext_b64, keyVersion: r.key_version, createdAt: r.created_at } : null;
+  }
+  async listCredentials(ownerKind, ownerId) {
+    const res = await this.stmt(`SELECT * FROM credentials WHERE owner_kind=? AND owner_id=?`, ownerKind, ownerId).all();
+    return (res.results || []).map((r) => ({ id: r.id, ownerKind: r.owner_kind, ownerId: r.owner_id, label: r.label, hint: r.hint, nonceB64: r.nonce_b64, ciphertextB64: r.ciphertext_b64, keyVersion: r.key_version, createdAt: r.created_at }));
+  }
+  async deleteCredential(id) { await this.stmt(`DELETE FROM credentials WHERE id=?`, id).run(); }
+
+  async putBridge(br) {
+    await this.stmt(`INSERT INTO mcp_bridges (id,name,url,trust_tier,auth_kind,credential_id,enabled,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name,url=excluded.url,trust_tier=excluded.trust_tier,auth_kind=excluded.auth_kind,credential_id=excluded.credential_id,enabled=excluded.enabled,status=excluded.status,updated_at=excluded.updated_at`,
+      br.id, br.name, br.url, br.trustTier, br.authKind, br.credentialId || null, b(br.enabled), br.status, br.createdAt, br.updatedAt).run();
+    return this.getBridge(br.id);
+  }
+  async getBridge(id) {
+    const r = await this.stmt(`SELECT * FROM mcp_bridges WHERE id=?`, id).first();
+    return r ? { id: r.id, name: r.name, url: r.url, trustTier: r.trust_tier, authKind: r.auth_kind, credentialId: r.credential_id, enabled: !!r.enabled, status: r.status, createdAt: r.created_at, updatedAt: r.updated_at } : null;
+  }
+  async listBridges() {
+    const res = await this.stmt(`SELECT * FROM mcp_bridges`).all();
+    return (res.results || []).map((r) => ({ id: r.id, name: r.name, url: r.url, trustTier: r.trust_tier, authKind: r.auth_kind, credentialId: r.credential_id, enabled: !!r.enabled, status: r.status, createdAt: r.created_at, updatedAt: r.updated_at }));
+  }
+  async deleteBridge(id) {
+    await this.stmt(`DELETE FROM credentials WHERE owner_kind='mcp' AND owner_id=?`, id).run();
+    await this.stmt(`DELETE FROM tool_permissions WHERE bridge_id=?`, id).run();
+    await this.stmt(`DELETE FROM discovery_cache WHERE bridge_id=?`, id).run();
+    await this.stmt(`DELETE FROM mcp_bridges WHERE id=?`, id).run();
+  }
+  async putToolPermission(p) {
+    await this.stmt(`INSERT INTO tool_permissions (bridge_id,tool_name,enabled,risk_class) VALUES (?,?,?,?)
+      ON CONFLICT(bridge_id,tool_name) DO UPDATE SET enabled=excluded.enabled,risk_class=excluded.risk_class`,
+      p.bridgeId, p.toolName, b(p.enabled), p.riskClass).run();
+    return p;
+  }
+  async listToolPermissions(bridgeId) {
+    const res = await this.stmt(`SELECT * FROM tool_permissions WHERE bridge_id=?`, bridgeId).all();
+    return (res.results || []).map((r) => ({ bridgeId: r.bridge_id, toolName: r.tool_name, enabled: !!r.enabled, riskClass: r.risk_class }));
+  }
+  async deleteToolPermissions(bridgeId) { await this.stmt(`DELETE FROM tool_permissions WHERE bridge_id=?`, bridgeId).run(); }
+  async putDiscovery(bridgeId, discovery) {
+    await this.stmt(`INSERT INTO discovery_cache (bridge_id,discovery_json,fetched_at) VALUES (?,?,?)
+      ON CONFLICT(bridge_id) DO UPDATE SET discovery_json=excluded.discovery_json,fetched_at=excluded.fetched_at`,
+      bridgeId, js(discovery), discovery.fetchedAt).run();
+    return discovery;
+  }
+  async getDiscovery(bridgeId) {
+    const r = await this.stmt(`SELECT discovery_json FROM discovery_cache WHERE bridge_id=?`, bridgeId).first();
+    return r ? pj(r.discovery_json) : null;
+  }
+  async putSchedule(s) {
+    await this.stmt(`INSERT INTO agent_schedules (id,user_id,type,payload_json,interval_ms,next_slot_at,enabled) VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET type=excluded.type,payload_json=excluded.payload_json,interval_ms=excluded.interval_ms,next_slot_at=excluded.next_slot_at,enabled=excluded.enabled`,
+      s.id, s.userId, s.type, js(s.payload || {}), s.intervalMs, s.nextSlotAt, b(s.enabled)).run();
+    return s;
+  }
+  async listDueSchedules(nowIso) {
+    const res = await this.stmt(`SELECT * FROM agent_schedules WHERE enabled=1 AND next_slot_at<=?`, nowIso).all();
+    return (res.results || []).map((r) => ({ id: r.id, userId: r.user_id, type: r.type, payload: pj(r.payload_json), intervalMs: r.interval_ms, nextSlotAt: r.next_slot_at, enabled: !!r.enabled }));
+  }
+  async markScheduleMaterialized(id, nextSlotIso) {
+    await this.stmt(`UPDATE agent_schedules SET next_slot_at=? WHERE id=?`, nextSlotIso, id).run();
+  }
+  async addUsage(userId, day, { tokens = 0, costMicros = 0 } = {}) {
+    await this.stmt(`INSERT INTO usage_counters (user_id,day,tokens,cost_micros) VALUES (?,?,?,?)
+      ON CONFLICT(user_id,day) DO UPDATE SET tokens=tokens+excluded.tokens,cost_micros=cost_micros+excluded.cost_micros`,
+      userId, day, tokens, costMicros).run();
+    return this.getUsage(userId, day);
+  }
+  async getUsage(userId, day) {
+    const r = await this.stmt(`SELECT tokens,cost_micros FROM usage_counters WHERE user_id=? AND day=?`, userId, day).first();
+    return r ? { tokens: r.tokens, costMicros: r.cost_micros } : { tokens: 0, costMicros: 0 };
+  }
+}
