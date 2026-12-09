@@ -11,3 +11,6 @@ export { FakeMcpServer, benignFakeServer, maliciousFakeServer } from "./mcp-fake
 export { validateBridgeUrl, assertHostPublic, fetchGuarded, isPublicIp } from "./ssrf.js";
 export { redactSecrets, redactValue } from "./redact.js";
 export { stableStringify, backoffMs } from "./util.js";
+export { createWorkflowEngine, findStartNode, HARD_MAX_STEPS } from "./engine.js";
+export { createWorkflowService, validateWorkflow, ValidationError, IntegrityError, MAX_NODES, MAX_LOOP_ITERATIONS_HARD_CAP } from "./workflows.js";
+export { parseExpression, evaluateExpression, evalTemplate, isTruthy, ExpressionError, MAX_EXPRESSION_LENGTH } from "./expressions.js";

@@ -9,7 +9,7 @@
   "scripts": {
     "build": "node tools/build-check.js",
     "test": "node tests/run.js",
-    "test:cloud": "node cloud-agent/tests/run.mjs"
+    "test:cloud": "node cloud-agent/tests/run.mjs && node cloud-agent/tests/workflows.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "8.6.3",

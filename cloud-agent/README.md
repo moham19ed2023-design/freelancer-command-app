@@ -35,6 +35,14 @@ npm run test:cloud   # Phase-0 contract/security suite (offline)
 npm test             # existing Android-app suite (unchanged, 40 tests)
 ```
 
+## Phase 1 (Workflow Core, commit after 2a0766c)
+
+- `core/workflows.js` — definition validation + immutable hash-stamped versions (save/restore/list, restore = new version).
+- `core/expressions.js` — safe expression evaluator (no eval; own-property access; blocked keys; length/depth caps) + `{{ }}` templates.
+- `core/engine.js` — checkpointed interpreter riding `TaskService` (execution = task, node run = checkpoint step, double fencing): built-in `trigger.manual/schedule/webhook` (passthrough stubs), `flow.set/filter/condition/loop` (bounded, `maxIterations` enforced), `util.throw`, `util.passthrough`; per-node retries, error ports, execution history.
+- Repository interface extended additively (workflows/versions/executions); **Memory adapter only in this phase** — D1/Postgres implementations land with the Phase-4 cloud binding.
+- Run: `npm run test:cloud` (19 Phase-0 tests + 13 workflow-core tests).
+
 ## Deliberately not in Phase 0
 
 - No real MCP SDK transport (gateway consumes an injected transport

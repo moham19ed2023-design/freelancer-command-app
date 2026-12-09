@@ -17,6 +17,49 @@ export class InMemoryStore {
     this.discoveries = new Map();
     this.schedules = new Map();
     this.usage = new Map(); // userId|day -> {tokens, costMicros}
+    this.workflows = new Map();
+    this.workflowVersions = new Map(); // workflowId|versionId -> snapshot (immutable)
+    this.executions = new Map();
+  }
+
+  async putWorkflow(w) { this.workflows.set(w.id, clone(w)); return clone(w); }
+  async getWorkflow(id) { return clone(this.workflows.get(id) || null); }
+  async listWorkflows() { return [...this.workflows.values()].map(clone); }
+  async putWorkflowVersion(v) {
+    const key = v.workflowId + "|" + v.id;
+    if (this.workflowVersions.has(key)) throw new UniqueViolation("workflow versions are immutable");
+    this.workflowVersions.set(key, clone(v));
+    return clone(v);
+  }
+  async getWorkflowVersion(workflowId, versionId) {
+    return clone(this.workflowVersions.get(workflowId + "|" + versionId) || null);
+  }
+  async listWorkflowVersions(workflowId) {
+    return [...this.workflowVersions.values()]
+      .filter((v) => v.workflowId === workflowId)
+      .map((v, i) => [v, i])
+      .sort((a, b2) => String(b2[0].createdAt).localeCompare(String(a[0].createdAt)) || b2[1] - a[1])
+      .map(([v]) => clone(v));
+  }
+  async putExecution(e) {
+    if (this.executions.has(e.id)) throw new UniqueViolation("duplicate execution id");
+    this.executions.set(e.id, clone(e));
+    return clone(e);
+  }
+  async getExecution(id) { return clone(this.executions.get(id) || null); }
+  async listExecutions({ workflowId, limit = 50 } = {}) {
+    return [...this.executions.values()]
+      .filter((e) => !workflowId || e.workflowId === workflowId)
+      .map((e, i) => [e, i])
+      .sort((a, b2) => String(b2[0].createdAt).localeCompare(String(a[0].createdAt)) || b2[1] - a[1])
+      .slice(0, limit).map(([e]) => clone(e));
+  }
+  async updateExecutionIfVersion(id, expectedVersion, patch) {
+    const cur = this.executions.get(id);
+    if (!cur || cur.version !== expectedVersion) return null;
+    const next = Object.assign({}, cur, patch, { version: cur.version + 1, updatedAt: patch.updatedAt || cur.updatedAt });
+    this.executions.set(id, next);
+    return clone(next);
   }
 
   async insertTask(task) {

@@ -30,6 +30,11 @@ export const CREDENTIAL_KINDS = ["ai", "mcp_oauth", "mcp_key"];
  *  putDiscovery(bridgeId, discovery) / getDiscovery(bridgeId)
  *  putSchedule(s) / listDueSchedules(nowIso) / markScheduleMaterialized(id, nextSlotIso)
  *  addUsage(userId, day, {tokens, costMicros}) / getUsage(userId, day)
+ *  putWorkflow(w) / getWorkflow(id) / listWorkflows()
+ *  putWorkflowVersion(v)  - immutable; duplicate version id must throw
+ *  getWorkflowVersion(workflowId, versionId) / listWorkflowVersions(workflowId) (newest first)
+ *  putExecution(e) / getExecution(id) / listExecutions({workflowId, limit})
+ *  updateExecutionIfVersion(id, expectedVersion, patch) -> updated|null (fencing, like tasks)
  *
  * Crypto adapter interface (async):
  *  encrypt(plaintextUtf8, keyVersion) -> { nonceB64, ciphertextB64 }

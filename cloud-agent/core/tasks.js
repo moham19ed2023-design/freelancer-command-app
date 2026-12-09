@@ -80,6 +80,20 @@ export function createTaskService({ store, now = () => new Date().toISOString() 
       return null;
     },
 
+    async claimTask(taskId, { workerId, leaseSeconds = 30 }) {
+      const cur = await store.getTask(taskId);
+      if (!cur) return null;
+      const atMs = nowMs();
+      const claimable = cur.status === "queued" && Date.parse(cur.scheduledAt) <= atMs
+        || (cur.status === "running" && cur.leaseExpiresAt && Date.parse(cur.leaseExpiresAt) <= atMs);
+      if (!claimable) return null;
+      const updated = await store.updateTaskIfVersion(taskId, cur.version, {
+        status: "running", leaseOwner: workerId,
+        leaseExpiresAt: iso(atMs + leaseSeconds * 1000), updatedAt: now(),
+      });
+      return updated ? { task: updated, claimedVersion: updated.version } : null;
+    },
+
     async heartbeat(id, claimedVersion, leaseSeconds = 30) {
       return conditional(id, claimedVersion, { leaseExpiresAt: iso(nowMs() + leaseSeconds * 1000) });
     },
