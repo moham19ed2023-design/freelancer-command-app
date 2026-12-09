@@ -1,5 +1,11 @@
 apply plugin: 'com.android.application'
 
+def versionPropsFile = rootProject.file("version.properties")
+def versionProps = new Properties()
+if (versionPropsFile.exists()) {
+    versionPropsFile.withInputStream { versionProps.load(it) }
+}
+
 android {
     namespace = "com.freelancercommand.app"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +13,8 @@ android {
         applicationId "com.freelancercommand.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 2
-        versionName "1.0.1"
+        versionCode (versionProps.getProperty("VERSION_CODE", "2") as int)
+        versionName versionProps.getProperty("VERSION_NAME", "1.0.1")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,9 +22,27 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Release signing is configured only when CI provides the upload
+    // keystore via secrets (see docs/RELEASE_RUNBOOK.md). Without them the
+    // release build is unsigned and CANNOT be uploaded to Google Play —
+    // CI still proves the bundle builds.
+    signingConfigs {
+        if (System.getenv("ANDROID_KEYSTORE_PASSWORD")) {
+            release {
+                storeFile file(System.getenv("ANDROID_KEYSTORE_FILE") ?: "../release.keystore")
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled false
+            if (signingConfigs.findByName("release")) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }

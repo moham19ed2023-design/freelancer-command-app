@@ -19,6 +19,24 @@ function need(rel) {
   "www/js/pdf.js", "www/js/ui.js", "www/js/main.js",
 ].forEach(need);
 
+/* Play release readiness: single-source version, API 36+, bundleRelease workflow. */
+need("android/version.properties");
+need(".github/workflows/release.yml");
+function readRel(rel) {
+  try { return fs.readFileSync(path.join(root, rel), "utf8"); } catch (e) { return ""; }
+}
+const versionProps = readRel("android/version.properties");
+if (!/^VERSION_CODE=\d+\s*$/m.test(versionProps)) { console.error("version.properties missing VERSION_CODE"); failed = true; }
+if (!/^VERSION_NAME=\S+\s*$/m.test(versionProps)) { console.error("version.properties missing VERSION_NAME"); failed = true; }
+const gradleVars = readRel("android/variables.gradle");
+for (const key of ["compileSdkVersion", "targetSdkVersion"]) {
+  const m = new RegExp(key + "\\s*=\\s*(\\d+)").exec(gradleVars);
+  if (!m || Number(m[1]) < 36) { console.error(key + " must be >= 36 for Google Play (found: " + (m ? m[1] : "none") + ")"); failed = true; }
+}
+if (!/bundleRelease/.test(readRel(".github/workflows/release.yml"))) {
+  console.error("release workflow must run bundleRelease"); failed = true;
+}
+
 const i18nCode = fs.readFileSync(path.join(root, "www/js/i18n.js"), "utf8");
 vm.runInThisContext(i18nCode, { filename: "www/js/i18n.js" });
 const ar = Object.keys(globalThis.T.ar).sort();
