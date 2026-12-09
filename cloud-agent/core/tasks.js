@@ -94,6 +94,19 @@ export function createTaskService({ store, now = () => new Date().toISOString() 
       return updated ? { task: updated, claimedVersion: updated.version } : null;
     },
 
+    async requeue(taskId) {
+      for (let i = 0; i < 5; i++) {
+        const cur = await store.getTask(taskId);
+        if (!cur) return null;
+        if (cur.status !== "waiting_approval") return cur;
+        const updated = await store.updateTaskIfVersion(taskId, cur.version, {
+          status: "queued", leaseOwner: null, leaseExpiresAt: null, updatedAt: now(),
+        });
+        if (updated) return updated;
+      }
+      throw new FencedError("requeue raced repeatedly");
+    },
+
     async heartbeat(id, claimedVersion, leaseSeconds = 30) {
       return conditional(id, claimedVersion, { leaseExpiresAt: iso(nowMs() + leaseSeconds * 1000) });
     },

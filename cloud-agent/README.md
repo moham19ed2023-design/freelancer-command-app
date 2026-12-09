@@ -43,6 +43,29 @@ npm test             # existing Android-app suite (unchanged, 40 tests)
 - Repository interface extended additively (workflows/versions/executions); **Memory adapter only in this phase** — D1/Postgres implementations land with the Phase-4 cloud binding.
 - Run: `npm run test:cloud` (19 Phase-0 tests + 13 workflow-core tests).
 
+## Phase 2 (Node catalog, registry, triggers)
+
+- `core/nodes-registry.js` — extensible provider registry with unified
+  parameter schemas (required/type/enum validated at execution; output
+  ports validated, wildcards like `case:*` supported).
+- `core/nodes-builtin.js` — built-in catalog: `trigger.manual/schedule/
+  webhook/poll`, `flow.set/filter/condition/switch/merge/wait/loop`,
+  `logic.approve`, `finance.list_overdue/summarize_income/draft_invoice`
+  (injected finance host; drafts only), `notify.email/push` (injected
+  senders), `util.*`. External handlers' declared secrets are redacted
+  from stored results by the engine.
+- Engine gains: `flow.wait` (resumable pause, 7-day cap), `logic.approve`
+  (durable pause → `waiting_approval`, resume/reject via
+  `decideApproval`/`resumeExecution`, both layers requeued), switch
+  `default` fallback, merge over executed upstream results.
+- Honest limits: trigger handlers are execution-side passthroughs — real
+  ingress (cron firing, webhook HTTP verification) arrives with the
+  Phase-4 cloud binding (schedule→execution wiring is already proven
+  through Phase-0 materialization in tests); merge follows the
+  single-item model (no parallel join); workflow repositories remain
+  Memory-only until Phase 4.
+- Run: `npm run test:cloud` (19 + 13 + 12 tests).
+
 ## Deliberately not in Phase 0
 
 - No real MCP SDK transport (gateway consumes an injected transport

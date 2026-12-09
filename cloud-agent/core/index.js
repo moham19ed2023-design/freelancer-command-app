@@ -14,3 +14,5 @@ export { stableStringify, backoffMs } from "./util.js";
 export { createWorkflowEngine, findStartNode, HARD_MAX_STEPS } from "./engine.js";
 export { createWorkflowService, validateWorkflow, ValidationError, IntegrityError, MAX_NODES, MAX_LOOP_ITERATIONS_HARD_CAP } from "./workflows.js";
 export { parseExpression, evaluateExpression, evalTemplate, isTruthy, ExpressionError, MAX_EXPRESSION_LENGTH } from "./expressions.js";
+export { createNodeRegistry, validateNodeParams, isPortAllowed, NodeParamError } from "./nodes-registry.js";
+export { registerBuiltinNodes, secureCompare } from "./nodes-builtin.js";

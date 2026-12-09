@@ -26,7 +26,7 @@ const SECRET_KEY_RE = /password|secret|token|api[_-]?key/i;
 function scanParamsForSecrets(params, path, errors) {
   if (!params || typeof params !== "object") return;
   for (const [k, v] of Object.entries(params)) {
-    if (SECRET_KEY_RE.test(k) && typeof v === "string" && v.length > 0) {
+    if (!/ref$/i.test(k) && SECRET_KEY_RE.test(k) && typeof v === "string" && v.length > 0) {
       errors.push({ code: "credential_value_in_params", path: path + "." + k, message: "credential values must be references (node.credentials), never literals" });
     }
     if (v && typeof v === "object") scanParamsForSecrets(v, path + "." + k, errors);
