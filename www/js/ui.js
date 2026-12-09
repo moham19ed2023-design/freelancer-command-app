@@ -100,7 +100,8 @@
       "<a class=\"btn\" href=\"#/clients/new\">" + esc(t(state, "quickClient")) + "</a>" +
       "<a class=\"btn\" href=\"#/documents/new?kind=invoice\">" + esc(t(state, "quickInvoice")) + "</a>" +
       "<a class=\"btn\" href=\"#/income/new\">" + esc(t(state, "quickPayment")) + "</a>" +
-      "<a class=\"btn\" href=\"#/projects\">" + esc(t(state, "projects")) + "</a></nav>" +
+      "<a class=\"btn\" href=\"#/projects\">" + esc(t(state, "projects")) + "</a>" +
+      "<a class=\"btn\" href=\"#/workflows\">" + esc(t(state, "workflows")) + "</a></nav>" +
       "<section class=\"card\"><h2>" + esc(t(state, "recentPayments")) + "</h2>" + recentHtml + "</section>";
   }
 
@@ -446,6 +447,47 @@
       "<a class=\"btn\" href=\"#/income\">" + esc(t(state, "cancel")) + "</a></div></form>";
   }
 
+  /* ---------- Workflows (builder shell + executions) ---------- */
+  function workflowsHtml(state, library) {
+    const wfs = (library && library.workflows) || [];
+    const headOf = (wf) => ((library && library.versions) || []).find((v) => v.id === wf.headVersionId) || null;
+    const cards = wfs.length ? wfs.map(function (wf) {
+      const head = headOf(wf);
+      return "<section class=\"card\"><div class=\"row-between\"><strong>" + esc(wf.name) + "</strong>" +
+        "<span class=\"muted\">" + esc(head ? String(head.createdAt || "").slice(0, 10) : "—") + "</span></div>" +
+        "<div class=\"btn-row\"><a class=\"btn primary small\" href=\"#/workflows/" + esc(wf.id) + "/build\">" + esc(t(state, "buildWorkflow")) + "</a>" +
+        "<a class=\"btn small\" href=\"#/workflows/" + esc(wf.id) + "/executions\">" + esc(t(state, "executions")) + "</a></div></section>";
+    }).join("") : "<p class=\"card muted\">" + esc(t(state, "noWorkflows")) + "</p>";
+    return "<div class=\"row-between\"><h1>" + esc(t(state, "workflows")) + "</h1></div>" +
+      "<form id=\"form-workflow-new\" class=\"card form\">" +
+      field(t(state, "workflowName"), textInput("name", "", "required maxlength=\"120\"")) +
+      "<button class=\"btn primary\" type=\"submit\">" + esc(t(state, "createWorkflow")) + "</button></form>" + cards;
+  }
+
+  function builderShellHtml(state, workflowId) {
+    return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
+      "<div id=\"builder-root\" data-workflow-id=\"" + esc(workflowId) + "\"><p class=\"card muted\">" + esc(t(state, "builderLoading")) + "</p></div>";
+  }
+
+  function workflowExecutionsHtml(state, library, workflowId) {
+    const executions = ((library && library.executions) || []).filter((e) => e.workflowId === workflowId);
+    const wf = ((library && library.workflows) || []).find((w) => w.id === workflowId);
+    const preview = (v) => esc(JSON.stringify(v == null ? null : v, null, 1).slice(0, 2000));
+    const cards = executions.length ? executions.map(function (e) {
+      const results = (e.state && e.state.nodeResults) || {};
+      const details = Object.entries(results).map(function ([nodeId, r]) {
+        return "<details><summary>" + esc(nodeId) + " <span class=\"muted\">" + esc(r.port || "") + "</span></summary><pre>" + preview(r.json) + "</pre></details>";
+      }).join("");
+      return "<section class=\"card\"><div class=\"row-between\"><strong>" + esc(e.id.slice(0, 18)) + "</strong>" +
+        statusPill(state, e.status === "waiting_approval" ? "waitingApproval" : e.status) + "</div>" +
+        "<div class=\"muted\">" + esc(e.trigger && e.trigger.type || "") + " · " + esc(String(e.createdAt || "").slice(0, 16).replace("T", " ")) + "</div>" +
+        (e.error ? "<div class=\"alert error\" role=\"alert\">" + esc(e.error.nodeId || "") + ": " + esc(e.error.message || "") + "</div>" : "") +
+        details + "</section>";
+    }).join("") : "<p class=\"card muted\">" + esc(t(state, "noPayments")) + "</p>";
+    return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
+      "<h1>" + esc(wf ? wf.name : t(state, "workflows")) + " — " + esc(t(state, "executions")) + "</h1>" + cards;
+  }
+
   /* ---------- Shell ---------- */
   function navHtml(state, route) {
     var items = [
@@ -466,5 +508,6 @@
     projectsHtml: projectsHtml, projectFormHtml: projectFormHtml,
     documentsHtml: documentsHtml, documentFormHtml: documentFormHtml, documentDetailHtml: documentDetailHtml,
     itemRowHtml: itemRowHtml, incomeHtml: incomeHtml, paymentFormHtml: paymentFormHtml, navHtml: navHtml,
+    workflowsHtml: workflowsHtml, builderShellHtml: builderShellHtml, workflowExecutionsHtml: workflowExecutionsHtml,
   };
 })();

@@ -16,6 +16,8 @@ load("www/js/i18n.js");
 load("www/js/domain.js");
 load("www/js/state.js");
 load("www/js/billing.js");
+load("www/js/builder-model.js");
+load("www/js/node-catalog-data.js");
 load("www/js/backup.js");
 load("www/js/pdf.js");
 load("www/js/ui.js");

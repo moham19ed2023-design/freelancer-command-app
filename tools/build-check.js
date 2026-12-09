@@ -15,7 +15,7 @@ function need(rel) {
 }
 [
   "package.json", "capacitor.config.json", "www/index.html", "www/css/app.css",
-  "www/js/i18n.js", "www/js/domain.js", "www/js/state.js", "www/js/billing.js", "www/js/backup.js",
+  "www/js/i18n.js", "www/js/domain.js", "www/js/state.js", "www/js/billing.js", "www/js/builder-model.js", "www/js/node-catalog-data.js", "www/js/builder-main.js", "www/js/backup.js",
   "www/js/pdf.js", "www/js/ui.js", "www/js/main.js",
 ].forEach(need);
 
@@ -131,7 +131,9 @@ const jsDir = path.join(root, "www/js");
 for (const f of fs.readdirSync(jsDir)) {
   if (!f.endsWith(".js")) continue;
   const code = fs.readFileSync(path.join(jsDir, f), "utf8");
-  if (/https?:\/\//.test(code)) {
+  // SVG namespace URIs are identifiers, never fetched — strip before scan.
+  const scanCode = code.split("http://www.w3.org/2000/svg").join("");
+  if (/https?:\/\//.test(scanCode)) {
     console.error("network URL found in " + f + " (app must be fully offline)");
     failed = true;
   }

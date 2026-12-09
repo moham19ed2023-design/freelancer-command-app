@@ -40,6 +40,11 @@
     } else if (seg[0] === "income") {
       if (seg[1] === "new") name = "payment-new";
       else name = "income";
+    } else if (seg[0] === "workflows") {
+      if (seg[1]) {
+        id = seg[1];
+        name = seg[2] === "build" ? "workflow-build" : seg[2] === "executions" ? "workflow-executions" : "workflows";
+      } else name = "workflows";
     } else if (seg[0] === "settings") name = "settings";
     else if (seg[0] === "setup") name = "setup";
     return { name: name, id: id, query: query };
@@ -355,6 +360,14 @@
     });
   }
 
+  function loadWorkflowLibrary() {
+    try {
+      var raw = localStorage.getItem("fcw1");
+      var db = raw ? JSON.parse(raw) : {};
+      return { workflows: db.workflows || [], versions: db.versions || [], executions: db.executions || [] };
+    } catch (e) { return { workflows: [], versions: [], executions: [] }; }
+  }
+
   function render() {
     if (!unsaved) state = S().load();
     var route = parseRoute(location.hash);
@@ -388,6 +401,9 @@
         case "document-detail": html = UI().documentDetailHtml(state, route.id); break;
         case "income": html = UI().incomeHtml(state); break;
         case "payment-new": html = UI().paymentFormHtml(state, null, null, route.query); break;
+        case "workflows": html = UI().workflowsHtml(state, loadWorkflowLibrary()); break;
+        case "workflow-build": html = UI().builderShellHtml(state, route.id); break;
+        case "workflow-executions": html = UI().workflowExecutionsHtml(state, loadWorkflowLibrary(), route.id); break;
         case "settings": html = UI().settingsHtml(state); break;
         default: html = UI().dashboardHtml(state);
       }
@@ -431,6 +447,17 @@
       state.profile.email = str(data.email); state.profile.phone = str(data.phone);
       state.settings.baseCurrency = data.baseCurrency; state.settings.lang = data.lang === "en" ? "en" : "ar";
       persist(); redirect("#/dashboard"); return;
+    }
+
+    if (form.id === "form-workflow-new") {
+      ev.preventDefault();
+      var wfName = str(data.name);
+      if (!wfName || !globalThis.FCBuilderModel) { showError(form, "required"); return; }
+      var lib = globalThis.FCBuilderModel.createWorkflowLibrary(localStorage);
+      lib.createWorkflow(wfName, globalThis.FCBuilderModel.createEmptyGraph(wfName)).then(function (res) {
+        redirect("#/workflows/" + res.workflow.id + "/build");
+      }).catch(function () { showError(form, "required"); });
+      return;
     }
 
     if (form.id === "form-profile") {
