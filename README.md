@@ -22,7 +22,7 @@
 
 - `www/` — تطبيق ويب ثابت Vanilla (HTML/CSS/JS، بلا framework أو bundler):
   - `js/i18n.js` ترجمات ar/en بمفاتيح متماثلة، `js/state.js` حالة JSON محلية واحدة مُصدَّرة عبر `norm()`، `js/domain.js` منطق المال/الحالات، `js/ui.js` شاشات، `js/pdf.js` قالب الطباعة، `js/backup.js` النسخ الاحتياطي، `js/main.js` التوجيه والربط.
-- `android/` — غلاف Capacitor 6 (يُولَّد محلياً؛ انظر التحقق أدناه).
+- `android/` — غلاف Capacitor 8.6.3 يستهدف API 36 (انظر `docs/TOOLCHAIN.md`).
 - `tests/run.js` — اختبارات Node للحالة والمال والحالات والنسخ الاحتياطي.
 
 ## التطوير والبناء
@@ -41,9 +41,10 @@ npm run build   # node tools/build-check.js
 
 - اختبارات Node المذكورة تعمل محلياً (انظر أمر التشغيل أعلاه) — هذا مُتحقق منه عند كل تشغيل ناجح.
 - **بناء APK عبر GitHub Actions مُتحقق منه**: أول تشغيل ناجح [Run 48295000146](https://github.com/moham19ed2023-design/freelancer-command-app/actions/runs/48295000146) (2026-12-09، 1m38s: اختبارات + فحص ثابت + Sync + `assembleDebug` + رفع artifact). الـ APK الناتج `app-debug.apk` ‏(3.7MB) تم تنزيله والتحقق من بنيته واحتوائه أصول `www/`.
-- الطباعة إلى PDF وحفظ ملفات التصدير داخل WebView على جهاز حقيقي **غير مُتحقّقة بعد** (هدف الـ Spike الأول: ثبّت الـ APK من artifact التشغيل واختبر التصدير/الطباعة).
+- ترقية Capacitor 8 (API 36): بناء Debug ناجح في [Run 48313230054](https://github.com/moham19ed2023-design/freelancer-command-app/actions/runs/48313230054)، وبناء `bundleRelease` ناجح (غير موقّع) في [Run 48314286732](https://github.com/moham19ed2023-design/freelancer-command-app/actions/runs/48314286732) مع مخرج AAB، وبناء الخصوصية (بلا INTERNET) ناجح في [Run 48314912765](https://github.com/moham19ed2023-design/freelancer-command-app/actions/runs/48314912765). الاختبارات المحلية: ٣٠ اختباراً ناجحاً.
+- الطباعة إلى PDF وحفظ ملفات التصدير داخل WebView على جهاز حقيقي **غير مُتحقّقة بعد** (قائمة سبايك الجهاز في `docs/PLAY_STORE.md` — تمنع الرفع حتى تُنجز).
 - شكل خط العربية في PDF يعتمد على خطوط نظام Android عبر WebView؛ لم يُضمَّن أي خط خارجي احتراماً لقيد «لا تبعيات إضافية» وعدم التحقق من تراخيص الخطوط بعد.
 
 ## البيانات والخصوصية
 
-كل البيانات على الجهاز فقط في `localStorage` (مفتاح `fc1`)، مع انتقالات قسرية التحقق عبر `norm()` وحفظ الخام الفاسد في `fc1.bak` قبل أي إعادة ضبط. لا تُجمع أي بيانات شخصية ولا تُرسل لأي جهة.
+كل البيانات على الجهاز فقط في `localStorage` (مفتاح `fc1`)، مع انتقالات قسرية التحقق عبر `norm()` وحفظ الخام الفاسد في `fc1.bak` قبل أي إعادة ضبط. لا تُجمع أي بيانات شخصية ولا تُرسل لأي جهة. التطبيق لا يطلب أي إذن (حتى `INTERNET` أُزيل)، والنسخ السحابي التلقائي معطّل (`allowBackup=false` + قواعد استبعاد). انظر `PRIVACY.md` و`docs/PLAY_STORE.md`. خط إنتاج AAB الموقّع موجود في `.github/workflows/release.yml` و`docs/RELEASE_RUNBOOK.md` — الـ AAB يبقى **غير موقّع حتى يضيف المالك أسرار مفتاح الرفع**. طباعة/تصدير على جهاز حقيقي ما زالت بانتظار سبايك الجهاز في `docs/PLAY_STORE.md` قبل أي رفع لـ Play.

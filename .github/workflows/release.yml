@@ -74,6 +74,13 @@ jobs:
         if: env.HAVE_KEYSTORE != 'true'
         run: echo "::warning::No ANDROID_KEYSTORE_BASE64 secret - AAB will be UNSIGNED and cannot be uploaded to Google Play. See docs/RELEASE_RUNBOOK.md."
 
+      - name: Run Android lint (release)
+        working-directory: android
+        shell: bash
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon lintRelease
+
       - name: Build release App Bundle
         working-directory: android
         shell: bash
