@@ -463,7 +463,7 @@
         "<div class=\"btn-row\"><a class=\"btn primary small\" href=\"#/workflows/" + esc(wf.id) + "/build\">" + esc(t(state, "buildWorkflow")) + "</a>" +
         "<a class=\"btn small\" href=\"#/workflows/" + esc(wf.id) + "/executions\">" + esc(t(state, "executions")) + "</a></div></section>";
     }).join("") : "<p class=\"card muted\">" + esc(t(state, "noWorkflows")) + "</p>";
-    return "<div class=\"row-between\"><h1>" + esc(t(state, "workflows")) + "</h1><a class=\"btn small\" href=\"#/mcp\">" + esc(t(state, "mcpServers")) + "</a></div>" +
+    return "<div class=\"row-between\"><h1>" + esc(t(state, "workflows")) + "</h1><span><a class=\"btn small\" href=\"#/mcp\">" + esc(t(state, "mcpServers")) + "</a> <a class=\"btn small\" href=\"#/plugins\">" + esc(t(state, "plugins")) + "</a></span></div>" +
       "<form id=\"form-workflow-new\" class=\"card form\">" +
       field(t(state, "workflowName"), textInput("name", "", "required maxlength=\"120\"")) +
       "<button class=\"btn primary\" type=\"submit\">" + esc(t(state, "createWorkflow")) + "</button></form>" + cards;
@@ -493,6 +493,17 @@
     return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
       "<h1>" + esc(t(state, "mcpServers")) + "</h1>" +
       "<div id=\"mcp-root\">" + cards + "</div>";
+  }
+
+  function pluginsShellHtml(state, library) {
+    const installs = (library && library.pluginInstalls) || [];
+    const cards = installs.length ? installs.map(function (p) {
+      return "<section class=\"card\"><strong>" + esc((p.manifest && p.manifest.name) || p.id || "") + "</strong>" +
+        "<p class=\"muted plugin-meta\">" + esc(p.id || "") + " · v" + esc(p.version || "") + " · " + esc(p.enabled ? t(state, "pluginEnabled") : t(state, "pluginDisabled")) + "</p></section>";
+    }).join("") : "<p class=\"card muted\">" + esc(t(state, "noPlugins")) + "</p>";
+    return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
+      "<h1>" + esc(t(state, "plugins")) + "</h1>" +
+      "<div id=\"plugins-root\">" + cards + "</div>";
   }
 
   function cloudSetupShellHtml(state) {
@@ -545,6 +556,6 @@
     documentsHtml: documentsHtml, documentFormHtml: documentFormHtml, documentDetailHtml: documentDetailHtml,
     itemRowHtml: itemRowHtml, incomeHtml: incomeHtml, paymentFormHtml: paymentFormHtml, navHtml: navHtml,
     workflowsHtml: workflowsHtml, builderShellHtml: builderShellHtml, workflowExecutionsHtml: workflowExecutionsHtml,
-    cloudSetupShellHtml: cloudSetupShellHtml, agentsHtml: agentsHtml, mcpShellHtml: mcpShellHtml,
+    cloudSetupShellHtml: cloudSetupShellHtml, agentsHtml: agentsHtml, mcpShellHtml: mcpShellHtml, pluginsShellHtml: pluginsShellHtml,
   };
 })();

@@ -7,3 +7,5 @@ android/.gradle/
 android/local.properties
 *.log
 .DS_Store
+
+cloud-agent/worker-cloudflare/dist/worker-esbuild.js

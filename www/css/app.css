@@ -118,3 +118,7 @@ textarea{resize:vertical}
 .tool-chip-label{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:6px 10px;margin:2px;
   border:1px solid var(--line);border-radius:999px;font-size:.85rem;cursor:pointer}
 .tool-chip-label input{width:20px;height:20px}
+
+/* ---------- Plugins & Marketplace (Phase 7) ---------- */
+.plugin-meta{white-space:pre-line;word-break:break-word}
+#plugins-root textarea{width:100%;font-family:ui-monospace,monospace;font-size:.8rem}

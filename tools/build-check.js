@@ -15,7 +15,7 @@ function need(rel) {
 }
 [
   "package.json", "capacitor.config.json", "www/index.html", "www/css/app.css",
-  "www/js/i18n.js", "www/js/domain.js", "www/js/state.js", "www/js/billing.js", "www/js/builder-model.js", "www/js/node-catalog-data.js", "www/js/builder-main.js", "www/js/agents-main.js", "www/js/mcp-main.js", "www/js/mcp-browser-transport.js", "www/js/backup.js",
+  "www/js/i18n.js", "www/js/domain.js", "www/js/state.js", "www/js/billing.js", "www/js/builder-model.js", "www/js/node-catalog-data.js", "www/js/builder-main.js", "www/js/agents-main.js", "www/js/mcp-main.js", "www/js/mcp-browser-transport.js", "www/js/plugins-main.js", "www/js/backup.js",
   "www/js/pdf.js", "www/js/ui.js", "www/js/main.js",
 ].forEach(need);
 

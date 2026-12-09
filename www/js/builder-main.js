@@ -8,6 +8,7 @@ import {
   createWorkflowEngine, createTaskService, validateWorkflow, createAgentRegistry,
   createAgentRuntime, createSupervisor, createProviderRegistry, createMockProvider,
   createOpenAiCompatibleProvider, createPolicy, createVault, createMcpGateway,
+  createNodeRegistry, createPluginRegistry,
 } from "../cloud-core/index.js";
 import { createFetchTransportFactory, browserDnsResolver, isLocalOrigin } from "./mcp-browser-transport.js";
 
@@ -117,7 +118,7 @@ function createWebCryptoAdapter(masterKeyB64) {
   };
 }
 
-async function createLocalAgentRuntime(store, workflowService) {
+async function createLocalAgentRuntime(store, workflowService, nodeRegistry = null) {
   const providers = createProviderRegistry();
   providers.register("mock", createMockProvider());
   providers.register("openai-compatible", createOpenAiCompatibleProvider({ fetchFn: (u, o) => fetch(u, o) }));
@@ -144,9 +145,14 @@ async function createLocalAgentRuntime(store, workflowService) {
     resolver: browserDnsResolver,
     allowPrivateHostsForTest: isLocalOrigin(),
   });
-  const runtime = createAgentRuntime({ store, registry, policy, vault, providers, financeHost: financeHostFromLocal(), workflowService, mcpGateway: gateway });
+  const plugins = nodeRegistry ? createPluginRegistry({
+    store, nodeRegistry, policy, vault, mcpGateway: gateway,
+    sha256HexFn: sha256Hex, fetchFn: (u, o) => fetch(u, o), resolver: browserDnsResolver,
+    allowPrivateHostsForTest: isLocalOrigin(),
+  }) : null;
+  const runtime = createAgentRuntime({ store, registry, policy, vault, providers, financeHost: financeHostFromLocal(), workflowService, mcpGateway: gateway, pluginRegistry: plugins });
   const supervisor = createSupervisor({ runtime, registry, store });
-  return { runtime, supervisor, registry, gateway };
+  return { runtime, supervisor, registry, gateway, plugins };
 }
 
 async function mountBuilder(workflowId) {
@@ -164,9 +170,11 @@ async function mountBuilder(workflowId) {
   try {
     let engineRef = null;
     const workflowServiceProxy = { createWorkflow: (args) => engineRef.workflows.createWorkflow(args) };
-    const { runtime, supervisor, gateway } = await createLocalAgentRuntime(store, workflowServiceProxy);
-    engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, now: nowFn, financeHost: financeHostFromLocal(), agentRuntime: runtime, agentSupervisor: supervisor, mcpGateway: gateway });
+    const nodeRegistry = createNodeRegistry();
+    const { runtime, supervisor, gateway, plugins } = await createLocalAgentRuntime(store, workflowServiceProxy, nodeRegistry);
+    engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, now: nowFn, financeHost: financeHostFromLocal(), agentRuntime: runtime, agentSupervisor: supervisor, mcpGateway: gateway, nodeRegistry, pluginRegistry: plugins });
     engineRef = engine;
+    if (plugins) await plugins.rehydrate();
   } catch (e) {
     root.textContent = String(e && e.message || e);
     return;
@@ -223,7 +231,10 @@ async function mountBuilder(workflowId) {
   const runPanel = el("div", "builder-panel");
   root.append(toolbar, versionsPanel, layout, errorsPanel, runPanel);
 
-  const catalog = BM.catalogNodes();
+  // Single source of truth: the live registry (builtins + enabled
+  // plugin nodes after rehydrate), falling back to the static catalog.
+  const liveTypes = engine.listNodeTypes();
+  const catalog = liveTypes.length ? liveTypes : BM.catalogNodes();
   const descOf = (type) => BM.descriptorFor(catalog, type);
   const nodeOf = (id) => (graph.nodes || []).find((n) => n.id === id) || null;
 

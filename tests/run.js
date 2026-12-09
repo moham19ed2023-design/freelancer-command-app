@@ -638,6 +638,20 @@ test("mcp screen shell renders seeded bridges with status and root mount", () =>
   assert.ok(empty.includes(globalThis.T.ar.noServers));
 });
 
+/* ---- Phase 7: plugins screen shell (classic fallback) ---- */
+test("plugins screen shell renders installed plugins with status and root mount", () => {
+  const st = S.def(); st.settings.baseCurrency = "EGP";
+  const html = UI.pluginsShellHtml(st, { pluginInstalls: [
+    { id: "com.test.echo-plugin", version: "1.2.0", enabled: true, manifest: { name: "Echo Plugin" } },
+    { id: "com.test.off", version: "0.9.0", enabled: false, manifest: { name: "Off Plugin" } },
+  ] });
+  assert.ok(html.includes("Echo Plugin"));
+  assert.ok(html.includes("v1.2.0"));
+  assert.ok(html.includes('id="plugins-root"'));
+  const empty = UI.pluginsShellHtml(st, { pluginInstalls: [] });
+  assert.ok(empty.includes(globalThis.T.ar.noPlugins));
+});
+
 Promise.all(pending).then(() => {
   console.log("\n" + passed + " tests passed");
 });
