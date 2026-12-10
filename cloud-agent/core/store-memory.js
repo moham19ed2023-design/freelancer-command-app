@@ -109,7 +109,9 @@ export class InMemoryStore {
   async putCredential(row) { this.credentials.set(row.id, clone(row)); return clone(row); }
   async getCredential(id) { return clone(this.credentials.get(id) || null); }
   async listCredentials(ownerKind, ownerId) {
-    return [...this.credentials.values()].filter((c) => c.ownerKind === ownerKind && c.ownerId === ownerId).map(clone);
+    return [...this.credentials.values()]
+      .filter((c) => c.ownerKind === ownerKind && (!ownerId || c.ownerId === ownerId))
+      .map(clone);
   }
   async deleteCredential(id) { this.credentials.delete(id); }
   async putBridge(b) { this.bridges.set(b.id, clone(b)); return clone(b); }

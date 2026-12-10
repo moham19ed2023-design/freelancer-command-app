@@ -25,6 +25,7 @@ import { fetchGuarded } from "../../core/ssrf.js";
 import { createNodeRegistry } from "../../core/nodes-registry.js";
 import { createPluginRegistry, samplePluginPackages, PluginError } from "../../core/plugins.js";
 import { createEventBus, createTriggerService, TriggerError } from "../../core/triggers.js";
+import { createCredentialGateway, CredentialError } from "../../core/credentials.js";
 
 export const WORKER_VERSION = "phase4-cloudflare-v1";
 
@@ -150,6 +151,7 @@ export function createCore(env = {}) {
     onExecutionFinished: (info) => (triggersRef ? triggersRef.handleExecutionFinished(info) : null),
   });
   engineRef = engine;
+  const credentials = createCredentialGateway({ store, vault, policy, sha256HexFn: sha256Hex });
   const triggers = createTriggerService({
     store, vault, policy, eventBus, taskService: tasks,
     engine: { createExecution: (args) => engine.createExecution(args) },
@@ -160,7 +162,7 @@ export function createCore(env = {}) {
   });
   triggersRef = triggers;
   eventBus.setRouter((event) => triggers.routeEvent(event));
-  return { store, vault, policy, tasks, engine, gateway, plugins, eventBus, triggers, agentRegistry, agentRuntime, agentSupervisor, providers };
+  return { store, vault, policy, tasks, engine, gateway, plugins, eventBus, triggers, credentials, agentRegistry, agentRuntime, agentSupervisor, providers };
 }
 
 function json(data, status = 200) {
@@ -179,6 +181,7 @@ async function readBody(request) {
 function errorResponse(e) {
   if (e && e.name === "PluginError") return json({ error: e.code || "plugin_error", message: e.message, errors: e.errors || undefined }, 400);
   if (e && e.name === "TriggerError") return json({ error: e.code || "trigger_error", message: e.message }, 400);
+  if (e && e.name === "CredentialError") return json({ error: e.code || "credential_error", message: e.message }, 400);
   if (e && e.name === "SsrfError") return json({ error: "ssrf_blocked", message: e.message }, 400);
   if (e && e.name === "NotFoundError") return json({ error: "not_found", message: e.message }, 404);
   if (e && e.name === "ValidationError") return json({ error: "validation_failed", errors: e.errors || [] }, 400);
@@ -496,6 +499,32 @@ export default {
       if (request.method === "POST" && seg[0] === "trigger-approvals" && seg[1] && seg[2] === "decide") {
         const body = await readBody(request);
         return json(await core.triggers.decideTriggerApproval(seg[1], body.decision === "rejected" ? "rejected" : "approved", { userId: "local", run: true }));
+      }
+      if (seg[0] === "credentials") {
+        if (request.method === "GET" && seg.length === 1) {
+          return json({ credentials: await core.credentials.listCredentials({ ownerKind: url.searchParams.get("ownerKind") || undefined, ownerId: url.searchParams.get("ownerId") || undefined }) });
+        }
+        if (request.method === "POST" && seg.length === 1) {
+          const body = await readBody(request);
+          return json(await core.credentials.createCredential(body), 201);
+        }
+        if (seg[1]) {
+          const credentialId = seg[1];
+          if (request.method === "GET" && seg.length === 2) return json(await core.credentials.getCredential(credentialId));
+          if (request.method === "DELETE" && seg.length === 2) return json(await core.credentials.deleteCredential(credentialId));
+          if (request.method === "POST" && seg[2] === "rotate") {
+            const body = await readBody(request);
+            return json(await core.credentials.rotateCredential(credentialId, { newPlaintext: body.plaintext || null, expiresAt: body.expiresAt || null }));
+          }
+          if (request.method === "POST" && seg[2] === "revoke") return json(await core.credentials.revokeCredential(credentialId));
+          if (request.method === "POST" && seg[2] === "update") {
+            const body = await readBody(request);
+            return json(await core.credentials.updateCredential(credentialId, body));
+          }
+          if (request.method === "GET" && seg[2] === "history") {
+            return json({ history: await core.credentials.usageHistory(credentialId) });
+          }
+        }
       }
       if (request.method === "POST" && seg[0] === "sync" && seg[1] === "import") {
         return handleSyncImport(core, await readBody(request));

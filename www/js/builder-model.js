@@ -334,7 +334,7 @@
       },
       async getCredential(id) { return clone(byId(load().credentials, id)); },
       async listCredentials(ownerKind, ownerId) {
-        return load().credentials.filter((c) => c.ownerKind === ownerKind && c.ownerId === ownerId).map(clone);
+        return clone(load().credentials.filter((c) => c.ownerKind === ownerKind && (!ownerId || c.ownerId === ownerId)));
       },
       async deleteCredential(id) { const db = load(); db.credentials = db.credentials.filter((c) => c.id !== id); save(db); },
       async putBridge(b) {

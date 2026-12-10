@@ -15,6 +15,16 @@ export const TRUST_TIERS = ["L0_unverified", "L1_community", "L2_reviewed", "L3_
 
 export const CREDENTIAL_KINDS = ["ai", "mcp_oauth", "mcp_key"];
 
+// Generalized credential model (Phase 9). Legacy ownerKinds (ai, mcp,
+// mcp_oauth, plugin, trigger, oauth_pending, ...) remain valid rows;
+// new writes additionally carry provider/scope/expiry/status/version
+// metadata in metaJson (a JSON column) so old stores keep working.
+export const CREDENTIAL_TYPES = [
+  "api_key", "oauth_access_token", "oauth_refresh_token", "oauth_client_secret",
+  "webhook_signing_secret", "service_credential", "custom",
+];
+export const CREDENTIAL_STATUSES = ["active", "expired", "revoked"];
+
 /**
  * Repository interface every store adapter implements (all async):
  *  insertTask(task)                 - throws UniqueViolation on (user_id,idempotency_key)
@@ -25,6 +35,7 @@ export const CREDENTIAL_KINDS = ["ai", "mcp_oauth", "mcp_key"];
  *  appendAudit(entry)               - append-only; updates/deletes must throw
  *  listAudit({taskId, limit})
  *  putCredential(row) / getCredential(id) / listCredentials(ownerKind, ownerId) / deleteCredential(id)
+ *  (rows may carry metaJson with providerId/type/scope/expiresAt/status/version/rotation metadata)
  *  putBridge(b) / getBridge(id) / listBridges() / deleteBridge(id)
  *  putToolPermission(row) / listToolPermissions(bridgeId) / deleteToolPermissions(bridgeId)
  *  putDiscovery(bridgeId, discovery) / getDiscovery(bridgeId)

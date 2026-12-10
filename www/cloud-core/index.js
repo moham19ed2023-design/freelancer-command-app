@@ -38,3 +38,7 @@ export {
   createEventBus, createTriggerService, parseCronExpression, computeNextScheduleRun,
   validatePayloadAgainstSchema, matchesEventTypePattern, matchesEventFilter,
 } from "./triggers.js";
+export {
+  CREDENTIAL_KINDS_V9, CREDENTIAL_STATUSES_V9, CredentialError,
+  createCredentialGateway, createOAuthCredentialManager, maskForModel,
+} from "./credentials.js";

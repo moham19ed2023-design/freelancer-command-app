@@ -92,18 +92,21 @@ export class D1Store {
   }
 
   async putCredential(c) {
-    await this.stmt(`INSERT INTO credentials (id,owner_kind,owner_id,label,hint,nonce_b64,ciphertext_b64,key_version,created_at) VALUES (?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET label=excluded.label,hint=excluded.hint,nonce_b64=excluded.nonce_b64,ciphertext_b64=excluded.ciphertext_b64,key_version=excluded.key_version`,
-      c.id, c.ownerKind, c.ownerId, c.label, c.hint, c.nonceB64, c.ciphertextB64, c.keyVersion, c.createdAt).run();
+    const metaJson = c.metaJson || (c.meta ? JSON.stringify(c.meta) : "{}");
+    await this.stmt(`INSERT INTO credentials (id,owner_kind,owner_id,label,hint,nonce_b64,ciphertext_b64,key_version,created_at,meta_json) VALUES (?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET label=excluded.label,hint=excluded.hint,nonce_b64=excluded.nonce_b64,ciphertext_b64=excluded.ciphertext_b64,key_version=excluded.key_version,meta_json=excluded.meta_json`,
+      c.id, c.ownerKind, c.ownerId, c.label, c.hint, c.nonceB64, c.ciphertextB64, c.keyVersion, c.createdAt, metaJson).run();
     return this.getCredential(c.id);
   }
   async getCredential(id) {
     const r = await this.stmt(`SELECT * FROM credentials WHERE id=?`, id).first();
-    return r ? { id: r.id, ownerKind: r.owner_kind, ownerId: r.owner_id, label: r.label, hint: r.hint, nonceB64: r.nonce_b64, ciphertextB64: r.ciphertext_b64, keyVersion: r.key_version, createdAt: r.created_at } : null;
+    return r ? { id: r.id, ownerKind: r.owner_kind, ownerId: r.owner_id, label: r.label, hint: r.hint, nonceB64: r.nonce_b64, ciphertextB64: r.ciphertext_b64, keyVersion: r.key_version, createdAt: r.created_at, metaJson: r.meta_json || "{}", meta: (() => { try { return JSON.parse(r.meta_json || "{}"); } catch { return {}; } })() } : null;
   }
   async listCredentials(ownerKind, ownerId) {
-    const res = await this.stmt(`SELECT * FROM credentials WHERE owner_kind=? AND owner_id=?`, ownerKind, ownerId).all();
-    return (res.results || []).map((r) => ({ id: r.id, ownerKind: r.owner_kind, ownerId: r.owner_id, label: r.label, hint: r.hint, nonceB64: r.nonce_b64, ciphertextB64: r.ciphertext_b64, keyVersion: r.key_version, createdAt: r.created_at }));
+    const res = await (ownerId
+      ? this.stmt(`SELECT * FROM credentials WHERE owner_kind=? AND owner_id=?`, ownerKind, ownerId)
+      : this.stmt(`SELECT * FROM credentials WHERE owner_kind=?`, ownerKind)).all();
+    return (res.results || []).map((r) => ({ id: r.id, ownerKind: r.owner_kind, ownerId: r.owner_id, label: r.label, hint: r.hint, nonceB64: r.nonce_b64, ciphertextB64: r.ciphertext_b64, keyVersion: r.key_version, createdAt: r.created_at, metaJson: r.meta_json || "{}", meta: (() => { try { return JSON.parse(r.meta_json || "{}"); } catch { return {}; } })() }));
   }
   async deleteCredential(id) { await this.stmt(`DELETE FROM credentials WHERE id=?`, id).run(); }
 

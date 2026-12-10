@@ -5,7 +5,15 @@ import { newId } from "./util.js";
 import { NotFoundError } from "./contracts.js";
 
 export function createVault({ store, cryptoAdapter, now = () => new Date().toISOString(), keyVersion = 1 }) {
+  async function encryptWith(plaintext, version) {
+    // Envelope-ready: each call uses a fresh nonce from the adapter and
+    // stamps the exact key version used, so rotation never rewrites
+    // rows it did not touch.
+    return cryptoAdapter.encrypt(String(plaintext), version);
+  }
   return {
+    _encryptWith: encryptWith,
+    async encryptWithKeyVersion(plaintext, version) { return encryptWith(plaintext, version); },
     async put(ownerKind, ownerId, label, plaintext) {
       const enc = await cryptoAdapter.encrypt(String(plaintext), keyVersion);
       const row = {
