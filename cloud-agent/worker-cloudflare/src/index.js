@@ -151,7 +151,7 @@ export function createCore(env = {}) {
     onExecutionFinished: (info) => (triggersRef ? triggersRef.handleExecutionFinished(info) : null),
   });
   engineRef = engine;
-  const credentials = createCredentialGateway({ store, vault, policy, sha256HexFn: sha256Hex });
+  const credentials = vault ? createCredentialGateway({ store, vault, policy, sha256HexFn: sha256Hex }) : null;
   const triggers = createTriggerService({
     store, vault, policy, eventBus, taskService: tasks,
     engine: { createExecution: (args) => engine.createExecution(args) },

@@ -18,6 +18,16 @@ const TRUST_TIERS = ["L0_unverified", "L1_community", "L2_reviewed", "L3_signed"
 
 const CREDENTIAL_KINDS = ["ai", "mcp_oauth", "mcp_key"];
 
+// Generalized credential model (Phase 9). Legacy ownerKinds (ai, mcp,
+// mcp_oauth, plugin, trigger, oauth_pending, ...) remain valid rows;
+// new writes additionally carry provider/scope/expiry/status/version
+// metadata in metaJson (a JSON column) so old stores keep working.
+const CREDENTIAL_TYPES = [
+  "api_key", "oauth_access_token", "oauth_refresh_token", "oauth_client_secret",
+  "webhook_signing_secret", "service_credential", "custom",
+];
+const CREDENTIAL_STATUSES = ["active", "expired", "revoked"];
+
 /**
  * Repository interface every store adapter implements (all async):
  *  insertTask(task)                 - throws UniqueViolation on (user_id,idempotency_key)
@@ -28,6 +38,7 @@ const CREDENTIAL_KINDS = ["ai", "mcp_oauth", "mcp_key"];
  *  appendAudit(entry)               - append-only; updates/deletes must throw
  *  listAudit({taskId, limit})
  *  putCredential(row) / getCredential(id) / listCredentials(ownerKind, ownerId) / deleteCredential(id)
+ *  (rows may carry metaJson with providerId/type/scope/expiresAt/status/version/rotation metadata)
  *  putBridge(b) / getBridge(id) / listBridges() / deleteBridge(id)
  *  putToolPermission(row) / listToolPermissions(bridgeId) / deleteToolPermissions(bridgeId)
  *  putDiscovery(bridgeId, discovery) / getDiscovery(bridgeId)
@@ -640,7 +651,9 @@ class InMemoryStore {
   async putCredential(row) { this.credentials.set(row.id, clone(row)); return clone(row); }
   async getCredential(id) { return clone(this.credentials.get(id) || null); }
   async listCredentials(ownerKind, ownerId) {
-    return [...this.credentials.values()].filter((c) => c.ownerKind === ownerKind && c.ownerId === ownerId).map(clone);
+    return [...this.credentials.values()]
+      .filter((c) => c.ownerKind === ownerKind && (!ownerId || c.ownerId === ownerId))
+      .map(clone);
   }
   async deleteCredential(id) { this.credentials.delete(id); }
   async putBridge(b) { this.bridges.set(b.id, clone(b)); return clone(b); }
@@ -763,7 +776,15 @@ class InMemoryStore {
 
 
 function createVault({ store, cryptoAdapter, now = () => new Date().toISOString(), keyVersion = 1 }) {
+  async function encryptWith(plaintext, version) {
+    // Envelope-ready: each call uses a fresh nonce from the adapter and
+    // stamps the exact key version used, so rotation never rewrites
+    // rows it did not touch.
+    return cryptoAdapter.encrypt(String(plaintext), version);
+  }
   return {
+    _encryptWith: encryptWith,
+    async encryptWithKeyVersion(plaintext, version) { return encryptWith(plaintext, version); },
     async put(ownerKind, ownerId, label, plaintext) {
       const enc = await cryptoAdapter.encrypt(String(plaintext), keyVersion);
       const row = {
@@ -4950,18 +4971,21 @@ class D1Store {
   }
 
   async putCredential(c) {
-    await this.stmt(`INSERT INTO credentials (id,owner_kind,owner_id,label,hint,nonce_b64,ciphertext_b64,key_version,created_at) VALUES (?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET label=excluded.label,hint=excluded.hint,nonce_b64=excluded.nonce_b64,ciphertext_b64=excluded.ciphertext_b64,key_version=excluded.key_version`,
-      c.id, c.ownerKind, c.ownerId, c.label, c.hint, c.nonceB64, c.ciphertextB64, c.keyVersion, c.createdAt).run();
+    const metaJson = c.metaJson || (c.meta ? JSON.stringify(c.meta) : "{}");
+    await this.stmt(`INSERT INTO credentials (id,owner_kind,owner_id,label,hint,nonce_b64,ciphertext_b64,key_version,created_at,meta_json) VALUES (?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET label=excluded.label,hint=excluded.hint,nonce_b64=excluded.nonce_b64,ciphertext_b64=excluded.ciphertext_b64,key_version=excluded.key_version,meta_json=excluded.meta_json`,
+      c.id, c.ownerKind, c.ownerId, c.label, c.hint, c.nonceB64, c.ciphertextB64, c.keyVersion, c.createdAt, metaJson).run();
     return this.getCredential(c.id);
   }
   async getCredential(id) {
     const r = await this.stmt(`SELECT * FROM credentials WHERE id=?`, id).first();
-    return r ? { id: r.id, ownerKind: r.owner_kind, ownerId: r.owner_id, label: r.label, hint: r.hint, nonceB64: r.nonce_b64, ciphertextB64: r.ciphertext_b64, keyVersion: r.key_version, createdAt: r.created_at } : null;
+    return r ? { id: r.id, ownerKind: r.owner_kind, ownerId: r.owner_id, label: r.label, hint: r.hint, nonceB64: r.nonce_b64, ciphertextB64: r.ciphertext_b64, keyVersion: r.key_version, createdAt: r.created_at, metaJson: r.meta_json || "{}", meta: (() => { try { return JSON.parse(r.meta_json || "{}"); } catch { return {}; } })() } : null;
   }
   async listCredentials(ownerKind, ownerId) {
-    const res = await this.stmt(`SELECT * FROM credentials WHERE owner_kind=? AND owner_id=?`, ownerKind, ownerId).all();
-    return (res.results || []).map((r) => ({ id: r.id, ownerKind: r.owner_kind, ownerId: r.owner_id, label: r.label, hint: r.hint, nonceB64: r.nonce_b64, ciphertextB64: r.ciphertext_b64, keyVersion: r.key_version, createdAt: r.created_at }));
+    const res = await (ownerId
+      ? this.stmt(`SELECT * FROM credentials WHERE owner_kind=? AND owner_id=?`, ownerKind, ownerId)
+      : this.stmt(`SELECT * FROM credentials WHERE owner_kind=?`, ownerKind)).all();
+    return (res.results || []).map((r) => ({ id: r.id, ownerKind: r.owner_kind, ownerId: r.owner_id, label: r.label, hint: r.hint, nonceB64: r.nonce_b64, ciphertextB64: r.ciphertext_b64, keyVersion: r.key_version, createdAt: r.created_at, metaJson: r.meta_json || "{}", meta: (() => { try { return JSON.parse(r.meta_json || "{}"); } catch { return {}; } })() }));
   }
   async deleteCredential(id) { await this.stmt(`DELETE FROM credentials WHERE id=?`, id).run(); }
 
@@ -5299,6 +5323,7 @@ const createSdkTransportFactoryStub = () => () => { throw new Error('sdk transpo
 
 
 
+
 const WORKER_VERSION = "phase4-cloudflare-v1";
 
 function b64ToBytes(b64) {
@@ -5423,6 +5448,7 @@ function createCore(env = {}) {
     onExecutionFinished: (info) => (triggersRef ? triggersRef.handleExecutionFinished(info) : null),
   });
   engineRef = engine;
+  const credentials = vault ? createCredentialGateway({ store, vault, policy, sha256HexFn: sha256Hex }) : null;
   const triggers = createTriggerService({
     store, vault, policy, eventBus, taskService: tasks,
     engine: { createExecution: (args) => engine.createExecution(args) },
@@ -5433,7 +5459,7 @@ function createCore(env = {}) {
   });
   triggersRef = triggers;
   eventBus.setRouter((event) => triggers.routeEvent(event));
-  return { store, vault, policy, tasks, engine, gateway, plugins, eventBus, triggers, agentRegistry, agentRuntime, agentSupervisor, providers };
+  return { store, vault, policy, tasks, engine, gateway, plugins, eventBus, triggers, credentials, agentRegistry, agentRuntime, agentSupervisor, providers };
 }
 
 function json(data, status = 200) {
@@ -5452,6 +5478,7 @@ async function readBody(request) {
 function errorResponse(e) {
   if (e && e.name === "PluginError") return json({ error: e.code || "plugin_error", message: e.message, errors: e.errors || undefined }, 400);
   if (e && e.name === "TriggerError") return json({ error: e.code || "trigger_error", message: e.message }, 400);
+  if (e && e.name === "CredentialError") return json({ error: e.code || "credential_error", message: e.message }, 400);
   if (e && e.name === "SsrfError") return json({ error: "ssrf_blocked", message: e.message }, 400);
   if (e && e.name === "NotFoundError") return json({ error: "not_found", message: e.message }, 404);
   if (e && e.name === "ValidationError") return json({ error: "validation_failed", errors: e.errors || [] }, 400);
@@ -5769,6 +5796,32 @@ const __workerDefault = {
       if (request.method === "POST" && seg[0] === "trigger-approvals" && seg[1] && seg[2] === "decide") {
         const body = await readBody(request);
         return json(await core.triggers.decideTriggerApproval(seg[1], body.decision === "rejected" ? "rejected" : "approved", { userId: "local", run: true }));
+      }
+      if (seg[0] === "credentials") {
+        if (request.method === "GET" && seg.length === 1) {
+          return json({ credentials: await core.credentials.listCredentials({ ownerKind: url.searchParams.get("ownerKind") || undefined, ownerId: url.searchParams.get("ownerId") || undefined }) });
+        }
+        if (request.method === "POST" && seg.length === 1) {
+          const body = await readBody(request);
+          return json(await core.credentials.createCredential(body), 201);
+        }
+        if (seg[1]) {
+          const credentialId = seg[1];
+          if (request.method === "GET" && seg.length === 2) return json(await core.credentials.getCredential(credentialId));
+          if (request.method === "DELETE" && seg.length === 2) return json(await core.credentials.deleteCredential(credentialId));
+          if (request.method === "POST" && seg[2] === "rotate") {
+            const body = await readBody(request);
+            return json(await core.credentials.rotateCredential(credentialId, { newPlaintext: body.plaintext || null, expiresAt: body.expiresAt || null }));
+          }
+          if (request.method === "POST" && seg[2] === "revoke") return json(await core.credentials.revokeCredential(credentialId));
+          if (request.method === "POST" && seg[2] === "update") {
+            const body = await readBody(request);
+            return json(await core.credentials.updateCredential(credentialId, body));
+          }
+          if (request.method === "GET" && seg[2] === "history") {
+            return json({ history: await core.credentials.usageHistory(credentialId) });
+          }
+        }
       }
       if (request.method === "POST" && seg[0] === "sync" && seg[1] === "import") {
         return handleSyncImport(core, await readBody(request));

@@ -53,14 +53,15 @@ CREATE INDEX IF NOT EXISTS idx_audit_task ON audit_logs(task_id, at);
 
 CREATE TABLE IF NOT EXISTS credentials (
   id TEXT PRIMARY KEY,
-  owner_kind TEXT NOT NULL,       -- ai | mcp
-  owner_id TEXT NOT NULL,         -- user id for ai, bridge id for mcp
+  owner_kind TEXT NOT NULL,       -- ai | mcp | mcp_oauth | plugin | trigger | ...
+  owner_id TEXT NOT NULL,         -- user id for ai, bridge id for mcp, plugin/trigger id otherwise
   label TEXT NOT NULL,
   hint TEXT NOT NULL,
   nonce_b64 TEXT NOT NULL,
   ciphertext_b64 TEXT NOT NULL,
   key_version INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  meta_json TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS idx_creds_owner ON credentials(owner_kind, owner_id);
 
