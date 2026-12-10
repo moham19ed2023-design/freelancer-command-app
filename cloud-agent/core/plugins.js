@@ -309,7 +309,9 @@ export function createPluginRegistry(deps = {}) {
       const url = String(resolveField(spec.urlExpression));
       const bodyVal = spec.bodyExpression ? resolveField(spec.bodyExpression) : undefined;
       let secret = null;
-      if (spec.secretRef && vault) {
+      if (spec.secretRef && credentialGateway) {
+        try { secret = await credentialGateway.useCredential(spec.secretRef, { ownerKind: "plugin", ownerId: install.id, callerId: "plugin:" + install.id, callerKind: "plugin" }); } catch { secret = null; }
+      } else if (spec.secretRef && vault) {
         try { secret = await vault.getPlaintext(spec.secretRef, "plugin", install.id); } catch { secret = null; }
       }
       const headers = { ...(spec.headers || {}) };

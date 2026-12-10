@@ -132,7 +132,7 @@ function systemPrompt(agent) {
   ].filter(Boolean).join("\n");
 }
 
-export function createAgentRuntime({ store, registry, policy, vault = null, providers, financeHost = null, notifySenders = {}, workflowService = null, mcpGateway = null, pluginRegistry = null, now = () => new Date().toISOString(), maxDelegationDepth = 2 }) {
+export function createAgentRuntime({ store, registry, policy, vault = null, providers, financeHost = null, notifySenders = {}, workflowService = null, mcpGateway = null, pluginRegistry = null, credentialGateway = null, now = () => new Date().toISOString(), maxDelegationDepth = 2 }) {
   if (!registry || !policy || !providers) throw new Error("agent runtime requires registry, policy and providers");
   const dayOf = () => now().slice(0, 10);
 
@@ -236,9 +236,11 @@ export function createAgentRuntime({ store, registry, policy, vault = null, prov
 
     let apiKey = null;
     const secrets = [];
-    if (agent.credentialId && vault) {
+    if (agent.credentialId && (credentialGateway || vault)) {
       try {
-        apiKey = await vault.getPlaintext(agent.credentialId, "ai", agent.id);
+        apiKey = credentialGateway
+          ? await credentialGateway.useCredential(agent.credentialId, { ownerKind: "ai", ownerId: agent.id, callerId: "agent:" + agent.id, callerKind: "agent" })
+          : await vault.getPlaintext(agent.credentialId, "ai", agent.id);
         if (apiKey) secrets.push(apiKey);
       } catch (e) {
         return { status: "credential_error", agentId, error: String(e && e.message || e) };

@@ -11,7 +11,7 @@ import { appendAudit } from "./tasks.js";
 
 export const MAX_TOOL_OUTPUT_CHARS = 20000;
 
-export function createMcpGateway({ store, vault = null, policy, transportFactory, resolver, now = () => new Date().toISOString(), tokenRefresher = null, allowPrivateHostsForTest = false }) {
+export function createMcpGateway({ store, vault = null, credentialGateway = null, policy, transportFactory, resolver, now = () => new Date().toISOString(), tokenRefresher = null, allowPrivateHostsForTest = false }) {
   if (typeof transportFactory !== "function") throw new Error("gateway requires a transportFactory");
   async function getBridgeOrThrow(bridgeId) {
     const b = await store.getBridge(bridgeId);
@@ -25,7 +25,9 @@ export function createMcpGateway({ store, vault = null, policy, transportFactory
     }
     const kind = bridge.authKind === "oauth" ? "mcp_oauth" : "mcp";
     try {
-      const plain = await vault.getPlaintext(bridge.credentialId, kind, bridge.id);
+      const plain = credentialGateway
+        ? await credentialGateway.useCredential(bridge.credentialId, { ownerKind: kind, ownerId: bridge.id, callerId: "gateway", callerKind: "mcp-gateway", scope: "mcp:call" })
+        : await vault.getPlaintext(bridge.credentialId, kind, bridge.id);
       if (bridge.authKind === "oauth") {
         try { const parsed = JSON.parse(plain); return parsed && parsed.accessToken ? parsed.accessToken : null; }
         catch { return null; }

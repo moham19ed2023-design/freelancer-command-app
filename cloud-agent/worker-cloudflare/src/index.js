@@ -126,8 +126,9 @@ export function createCore(env = {}) {
   // Test-only escape hatch (loopback SDK servers in Node tests). Never
   // set in a real deployment: production stays https+public-DNS only.
   const allowPrivate = env.ALLOW_PRIVATE_HOSTS_FOR_TEST === "1";
+  const credentials = vault ? createCredentialGateway({ store, vault, policy, sha256HexFn: sha256Hex }) : null;
   const gateway = createMcpGateway({
-    store, vault, policy,
+    store, vault, credentialGateway: credentials, policy,
     transportFactory: createSdkTransportFactory({ fetchFn: (u, o) => fetch(u, o) }),
     resolver: dnsResolvePublic,
     allowPrivateHostsForTest: allowPrivate,
@@ -135,13 +136,13 @@ export function createCore(env = {}) {
   });
   const nodeRegistry = createNodeRegistry();
   const plugins = createPluginRegistry({
-    store, nodeRegistry, policy, vault, mcpGateway: gateway,
+    store, nodeRegistry, policy, vault, credentialGateway: credentials, mcpGateway: gateway,
     sha256HexFn: sha256Hex, fetchFn: (u, o) => fetch(u, o), resolver: dnsResolvePublic,
     allowPrivateHostsForTest: allowPrivate,
   });
   let engineRef = null;
   const workflowServiceProxy = { createWorkflow: (args) => engineRef.workflows.createWorkflow(args) };
-  const agentRuntime = createAgentRuntime({ store, registry: agentRegistry, policy, vault, providers, workflowService: workflowServiceProxy, mcpGateway: gateway, pluginRegistry: plugins });
+  const agentRuntime = createAgentRuntime({ store, registry: agentRegistry, policy, vault, credentialGateway: credentials, providers, workflowService: workflowServiceProxy, mcpGateway: gateway, pluginRegistry: plugins });
   const agentSupervisor = createSupervisor({ runtime: agentRuntime, registry: agentRegistry, store });
   const eventBus = createEventBus({ store, taskService: tasks, hashFn: sha256Hex });
   let triggersRef = null;
@@ -151,9 +152,8 @@ export function createCore(env = {}) {
     onExecutionFinished: (info) => (triggersRef ? triggersRef.handleExecutionFinished(info) : null),
   });
   engineRef = engine;
-  const credentials = vault ? createCredentialGateway({ store, vault, policy, sha256HexFn: sha256Hex }) : null;
   const triggers = createTriggerService({
-    store, vault, policy, eventBus, taskService: tasks,
+    store, vault, credentialGateway: credentials, policy, eventBus, taskService: tasks,
     engine: { createExecution: (args) => engine.createExecution(args) },
     fullEngine: { runExecution: (id) => engine.runExecution(id) },
     nodeRegistry, pollTransportFactory: workerPollTransportFactory(),
@@ -501,6 +501,7 @@ export default {
         return json(await core.triggers.decideTriggerApproval(seg[1], body.decision === "rejected" ? "rejected" : "approved", { userId: "local", run: true }));
       }
       if (seg[0] === "credentials") {
+        if (!core.credentials) return json({ error: "vault_not_configured" }, 500);
         if (request.method === "GET" && seg.length === 1) {
           return json({ credentials: await core.credentials.listCredentials({ ownerKind: url.searchParams.get("ownerKind") || undefined, ownerId: url.searchParams.get("ownerId") || undefined }) });
         }

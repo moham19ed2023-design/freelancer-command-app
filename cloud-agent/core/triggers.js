@@ -446,6 +446,7 @@ export function createTriggerService(deps = {}) {
   const {
     store, vault = null, policy = null, eventBus, taskService, engine = null,
     nodeRegistry = null, pollTransportFactory = null, hmacSha256Hex = null,
+    credentialGateway = null,
     randomTokenFn = null, resolver = null, allowPrivateHostsForTest = false,
     now = () => new Date().toISOString(),
   } = deps;
@@ -720,7 +721,7 @@ export function createTriggerService(deps = {}) {
     }
     if (!vault || !hmacSha256Hex) return { status: 500, body: { error: "webhook_not_configured" } };
     let secret = null;
-    try { secret = await vault.getPlaintext(trig.webhookSecretRef, "trigger", trig.id); }
+    try { secret = credentialGateway ? await credentialGateway.useCredential(trig.webhookSecretRef, { ownerKind: "trigger", ownerId: trig.id, callerId: "webhook-verify", callerKind: "trigger" }) : await vault.getPlaintext(trig.webhookSecretRef, "trigger", trig.id); }
     catch { return { status: 401, body: { error: "invalid_signature" } }; }
     const expected = await hmacSha256Hex(secret, tsHeader + "." + rawBody);
     const provided = String(sigHeader).replace(/^sha256=/, "");

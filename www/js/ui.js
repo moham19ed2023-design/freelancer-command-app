@@ -506,6 +506,17 @@
       "<div id=\"plugins-root\">" + cards + "</div>";
   }
 
+  function credentialsShellHtml(state, library) {
+    const rows = (library && library.credentials) || [];
+    const cards = rows.length ? rows.map(function (c) {
+      return "<section class=\"card\"><strong>" + esc(c.label || c.id || "") + "</strong>" +
+        "<p class=\"muted plugin-meta\">" + esc(c.ownerKind || "") + ":" + esc(c.ownerId || "") + " · " + esc(c.providerId || "") + "</p></section>";
+    }).join("") : "<p class=\"card muted\">" + esc(t(state, "noCredentials")) + "</p>";
+    return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
+      "<h1>" + esc(t(state, "credentials")) + "</h1>" +
+      "<div id=\"credentials-root\">" + cards + "</div>";
+  }
+
   function cloudSetupShellHtml(state) {
     return "<a class=\"back-link\" href=\"#/settings\">" + esc(t(state, "settings")) + "</a>" +
       "<div id=\"cloud-setup-root\"><p class=\"card muted\">" + esc(t(state, "builderLoading")) + "</p></div>";
@@ -556,6 +567,6 @@
     documentsHtml: documentsHtml, documentFormHtml: documentFormHtml, documentDetailHtml: documentDetailHtml,
     itemRowHtml: itemRowHtml, incomeHtml: incomeHtml, paymentFormHtml: paymentFormHtml, navHtml: navHtml,
     workflowsHtml: workflowsHtml, builderShellHtml: builderShellHtml, workflowExecutionsHtml: workflowExecutionsHtml,
-    cloudSetupShellHtml: cloudSetupShellHtml, agentsHtml: agentsHtml, mcpShellHtml: mcpShellHtml, pluginsShellHtml: pluginsShellHtml,
+    cloudSetupShellHtml: cloudSetupShellHtml, agentsHtml: agentsHtml, mcpShellHtml: mcpShellHtml, pluginsShellHtml: pluginsShellHtml, credentialsShellHtml: credentialsShellHtml,
   };
 })();

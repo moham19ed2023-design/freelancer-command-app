@@ -129,11 +129,13 @@ export function createCredentialGateway({ store, vault, policy = null, now = () 
       return publicView(row);
     },
     async listCredentials({ ownerKind, ownerId, providerId, type, status } = {}) {
-      const rows = ownerKind && ownerId
-        ? await store.listCredentials(ownerKind, ownerId)
-        : await store.listCredentials(ownerKind || "", ownerId || "");
-      const all = rows.length || ownerKind ? rows : [];
-      return all
+      const KNOWN_KINDS = ["ai", "mcp", "mcp_oauth", "mcp_oauth_plugin", "plugin", "trigger", "oauth_pending", "user"];
+      let rows;
+      if (ownerKind && ownerId) rows = await store.listCredentials(ownerKind, ownerId);
+      else if (ownerKind) rows = await store.listCredentials(ownerKind, "");
+      else if (ownerId) rows = (await Promise.all(KNOWN_KINDS.map((k) => store.listCredentials(k, ownerId)))).flat();
+      else rows = (await Promise.all(KNOWN_KINDS.map((k) => store.listCredentials(k, "")))).flat();
+      return rows
         .filter((r) => {
           const meta = parseMeta(r);
           if (providerId && meta.providerId !== providerId) return false;

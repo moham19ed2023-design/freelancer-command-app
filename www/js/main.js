@@ -40,7 +40,8 @@
     } else if (seg[0] === "income") {
       if (seg[1] === "new") name = "payment-new";
       else name = "income";
-    } else if (seg[0] === "plugins") name = "plugins";
+    } else if (seg[0] === "credentials") name = "credentials";
+    else if (seg[0] === "plugins") name = "plugins";
     else if (seg[0] === "mcp") name = "mcp";
     else if (seg[0] === "agents") name = "agents";
     else if (seg[0] === "cloud-setup") name = "cloud-setup";
@@ -377,7 +378,7 @@
     try {
       var raw = localStorage.getItem("fcw1");
       var db = raw ? JSON.parse(raw) : {};
-      return { workflows: db.workflows || [], versions: db.versions || [], executions: db.executions || [], agents: db.agents || [], bridges: db.bridges || [], pluginInstalls: db.pluginInstalls || [], pluginRepos: db.pluginRepos || [] };
+      return { workflows: db.workflows || [], versions: db.versions || [], executions: db.executions || [], agents: db.agents || [], bridges: db.bridges || [], pluginInstalls: db.pluginInstalls || [], pluginRepos: db.pluginRepos || [], credentials: db.credentials || [] };
     } catch (e) { return { workflows: [], versions: [], executions: [] }; }
   }
 
@@ -417,6 +418,7 @@
         case "workflows": html = UI().workflowsHtml(state, loadWorkflowLibrary()); break;
         case "workflow-build": html = UI().builderShellHtml(state, route.id); break;
         case "workflow-executions": html = UI().workflowExecutionsHtml(state, loadWorkflowLibrary(), route.id); break;
+        case "credentials": html = UI().credentialsShellHtml(state, loadWorkflowLibrary()); break;
         case "plugins": html = UI().pluginsShellHtml(state, loadWorkflowLibrary()); break;
         case "mcp": html = UI().mcpShellHtml(state, loadWorkflowLibrary()); break;
         case "agents": html = UI().agentsHtml(state, loadWorkflowLibrary()); break;
