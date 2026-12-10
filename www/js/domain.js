@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  var EXPONENTS = { JPY: 0, KWD: 3, JOD: 3, BHD: 3, IQD: 3 };
+  var EXPONENTS = { JPY: 0, KWD: 3, JOD: 3, BHD: 3, IQD: 3, OMR: 3, LYD: 3, TND: 3 };
   var CURRENCIES = ["USD", "EUR", "GBP", "SAR", "AED", "EGP", "KWD", "QAR", "JOD", "BHD", "OMR", "IQD", "LYD", "TND", "MAD", "TRY", "CHF", "CAD", "AUD", "CNY", "JPY", "INR", "PKR", "SGD"];
   var FREE_CLIENT_LIMIT = 3;
 
@@ -134,7 +134,8 @@
     if (doc.status === "draft") return "draft";
     var total = Number.isSafeInteger(doc.totalMinor) ? doc.totalMinor : computeTotals(doc).totalMinor || 0;
     var paid = paidMinorFor(doc.id, payments);
-    if (doc.status === "paid" || (total > 0 && paid >= total)) return "paid";
+    if (total === 0 && (doc.status === "paid" || paid > 0)) return "paid";
+    if (total > 0 && paid >= total) return "paid";
     if (doc.dueDate && todayISO && doc.dueDate < todayISO) return "overdue";
     return "sent";
   }

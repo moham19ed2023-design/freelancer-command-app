@@ -41,13 +41,14 @@
     return buildCsv(rows);
   }
 
-  function documentsCsv(documents) {
+  function documentsCsv(documents, payments, todayISO) {
     var d = D();
     var rows = [["id", "kind", "number", "clientId", "projectId", "status", "issueDate", "dueDate", "currency", "subtotalMinor", "discountMinor", "taxRateBps", "taxMinor", "totalMinor", "items", "notes"]];
     (documents || []).forEach(function (doc) {
       var t = d.computeTotals(doc);
+      var status = payments ? d.derivedStatus(doc, payments, todayISO || "") : doc.status;
       var itemsText = (doc.items || []).map(function (it) { return String(it.desc) + " x" + String(it.qty) + " @" + String(it.unitPriceMinor); }).join("; ");
-      rows.push([doc.id, doc.kind, doc.number, doc.clientId, doc.projectId || "", doc.status, doc.issueDate, doc.dueDate || "", doc.currency,
+      rows.push([doc.id, doc.kind, doc.number, doc.clientId, doc.projectId || "", status, doc.issueDate, doc.dueDate || "", doc.currency,
         t.subtotalMinor, t.discountMinor, doc.taxRateBps, t.taxMinor, t.totalMinor, itemsText, doc.notes]);
     });
     return buildCsv(rows);

@@ -42,7 +42,10 @@
   }
   function documentOptions(state, selected) {
     var opts = "<option value=\"\">—</option>";
-    (state.documents || []).filter(function (d) { return d.kind === "invoice" && d.status !== "paid" && d.status !== "cancelled"; })
+    (state.documents || []).filter(function (d) {
+      var st = D().derivedStatus(d, state.payments || [], today(state));
+      return d.kind === "invoice" && st !== "paid" && st !== "cancelled";
+    })
       .forEach(function (d) {
         opts += "<option value=\"" + esc(d.id) + "\"" + (d.id === selected ? " selected" : "") + ">" +
           esc(d.number || t(state, "invoice")) + " · " + esc(clientName(state, d.clientId)) + "</option>";
@@ -97,7 +100,9 @@
       "<a class=\"btn\" href=\"#/clients/new\">" + esc(t(state, "quickClient")) + "</a>" +
       "<a class=\"btn\" href=\"#/documents/new?kind=invoice\">" + esc(t(state, "quickInvoice")) + "</a>" +
       "<a class=\"btn\" href=\"#/income/new\">" + esc(t(state, "quickPayment")) + "</a>" +
-      "<a class=\"btn\" href=\"#/projects\">" + esc(t(state, "projects")) + "</a></nav>" +
+      "<a class=\"btn\" href=\"#/projects\">" + esc(t(state, "projects")) + "</a>" +
+      "<a class=\"btn\" href=\"#/workflows\">" + esc(t(state, "workflows")) + "</a>" +
+      "<a class=\"btn\" href=\"#/agents\">" + esc(t(state, "agents")) + "</a></nav>" +
       "<section class=\"card\"><h2>" + esc(t(state, "recentPayments")) + "</h2>" + recentHtml + "</section>";
   }
 
@@ -115,7 +120,7 @@
       "<button class=\"btn primary\" type=\"submit\">" + esc(t(state, "continueSetup")) + "</button></form>";
   }
 
-  function settingsHtml(state) {
+  function settingsHtml(state, cloudCfg) {
     var rates = Object.keys(state.settings.fxRatesManual || {}).map(function (cur) {
       var e = state.settings.fxRatesManual[cur];
       return "<div class=\"row-between\"><span>" + esc(cur) + " → " + esc(state.settings.baseCurrency) + ": " + esc(e.rateToBase) +
@@ -138,7 +143,15 @@
       "<button class=\"btn primary\" type=\"submit\">" + esc(t(state, "save")) + "</button></form></section>" +
       "<section class=\"card\"><h2>" + esc(t(state, "planStatus")) + "</h2>" +
       "<p>" + esc(unlocked ? t(state, "unlocked") : t(state, "locked")) + "</p>" +
-      "<p class=\"muted\">" + esc(t(state, "freeLimitText")) + "</p></section>" +
+      "<p class=\"muted\">" + esc(t(state, "freeLimitText")) + "</p>" +
+      (unlocked ? "" : "<div class=\"btn-col\">" +
+        "<button type=\"button\" class=\"btn primary\" data-action=\"buy-lifetime\">" + esc(t(state, "buyLifetime")) + "</button>" +
+        "<button type=\"button\" class=\"btn\" data-action=\"restore-purchases\">" + esc(t(state, "restorePurchases")) + "</button></div>") +
+      "</section>" +
+      "<section class=\"card\"><h2>" + esc(t(state, "cloudSection")) + "</h2>" +
+      "<p class=\"muted\">" + esc(cloudCfg && cloudCfg.endpoint ? (t(state, "cloudLinked") + ": " + cloudCfg.endpoint) : t(state, "cloudNotLinked")) + "</p>" +
+      "<div class=\"btn-row\"><a class=\"btn small\" href=\"#/cloud-setup\">" + esc(t(state, "setupCloud")) + "</a>" +
+      "<button type=\"button\" class=\"btn small\" data-action=\"sync-cloud\"" + (cloudCfg && cloudCfg.endpoint ? "" : " disabled") + ">" + esc(t(state, "syncCloud")) + "</button></div></section>" +
       "<section class=\"card\"><h2>" + esc(t(state, "manualRates")) + "</h2>" + rates +
       "<form id=\"form-rate\" class=\"form inline-form\">" +
       "<select name=\"currency\" aria-label=\"" + esc(t(state, "currency")) + "\">" + currencyOptions("USD") + "</select>" +
@@ -159,7 +172,10 @@
 
   function paywallHtml(state) {
     return "<div class=\"card hero\"><h2>" + esc(t(state, "freeLimitTitle")) + "</h2><p>" + esc(t(state, "freeLimitText")) + "</p>" +
-      "<a class=\"btn\" href=\"#/settings\">" + esc(t(state, "planStatus")) + "</a></div>";
+      "<div class=\"btn-col\">" +
+      "<button type=\"button\" class=\"btn primary\" data-action=\"buy-lifetime\">" + esc(t(state, "buyLifetime")) + "</button>" +
+      "<button type=\"button\" class=\"btn\" data-action=\"restore-purchases\">" + esc(t(state, "restorePurchases")) + "</button>" +
+      "<a class=\"btn\" href=\"#/settings\">" + esc(t(state, "planStatus")) + "</a></div></div>";
   }
 
   /* ---------- Clients ---------- */
@@ -175,7 +191,7 @@
     }).join("") : "<p class=\"card muted\">" + esc(t(state, "noClients")) + "</p>";
     return "<div class=\"row-between\"><h1>" + esc(t(state, "clients")) + "</h1>" +
       "<a class=\"btn primary\" href=\"#/clients/new\">" + esc(t(state, "add")) + "</a></div>" +
-      "<form id=\"form-search\" class=\"search\"><input name=\"q\" value=\"" + esc(query || "") + "\" placeholder=\"" + esc(t(state, "search")) + "\" type=\"search\"></form>" +
+      "<form id=\"form-search\" class=\"search\"><input name=\"q\" value=\"" + esc(query || "") + "\" placeholder=\"" + esc(t(state, "search")) + "\" aria-label=\"" + esc(t(state, "search")) + "\" type=\"search\"></form>" +
       cards;
   }
 
@@ -302,7 +318,7 @@
       "<input name=\"itemDesc\" value=\"" + esc(it.desc || "") + "\" placeholder=\"" + esc(t(state, "description")) + "\" maxlength=\"300\">" +
       "<input name=\"itemQty\" value=\"" + esc(it.qty || "1") + "\" inputmode=\"decimal\" placeholder=\"" + esc(t(state, "qty")) + "\">" +
       "<input name=\"itemPrice\" value=\"" + esc(unitVal) + "\" inputmode=\"decimal\" placeholder=\"" + esc(t(state, "unitPrice")) + "\">" +
-      "<button type=\"button\" class=\"btn small danger\" data-action=\"remove-item\">×</button></div>";
+      "<button type=\"button\" class=\"btn small danger\" data-action=\"remove-item\" aria-label=\"" + esc(t(state, "remove")) + "\">×</button></div>";
   }
 
   function documentFormHtml(state, doc, opts, error) {
@@ -436,6 +452,100 @@
       "<a class=\"btn\" href=\"#/income\">" + esc(t(state, "cancel")) + "</a></div></form>";
   }
 
+  /* ---------- Workflows (builder shell + executions) ---------- */
+  function workflowsHtml(state, library) {
+    const wfs = (library && library.workflows) || [];
+    const headOf = (wf) => ((library && library.versions) || []).find((v) => v.id === wf.headVersionId) || null;
+    const cards = wfs.length ? wfs.map(function (wf) {
+      const head = headOf(wf);
+      return "<section class=\"card\"><div class=\"row-between\"><strong>" + esc(wf.name) + "</strong>" +
+        "<span class=\"muted\">" + esc(head ? String(head.createdAt || "").slice(0, 10) : "—") + "</span></div>" +
+        "<div class=\"btn-row\"><a class=\"btn primary small\" href=\"#/workflows/" + esc(wf.id) + "/build\">" + esc(t(state, "buildWorkflow")) + "</a>" +
+        "<a class=\"btn small\" href=\"#/workflows/" + esc(wf.id) + "/executions\">" + esc(t(state, "executions")) + "</a></div></section>";
+    }).join("") : "<p class=\"card muted\">" + esc(t(state, "noWorkflows")) + "</p>";
+    return "<div class=\"row-between\"><h1>" + esc(t(state, "workflows")) + "</h1><span><a class=\"btn small\" href=\"#/mcp\">" + esc(t(state, "mcpServers")) + "</a> <a class=\"btn small\" href=\"#/plugins\">" + esc(t(state, "plugins")) + "</a></span></div>" +
+      "<form id=\"form-workflow-new\" class=\"card form\">" +
+      field(t(state, "workflowName"), textInput("name", "", "required maxlength=\"120\"")) +
+      "<button class=\"btn primary\" type=\"submit\">" + esc(t(state, "createWorkflow")) + "</button></form>" + cards;
+  }
+
+  function agentsHtml(state, library) {
+    const agents = (library && library.agents) || [];
+    const cards = agents.length ? agents.map(function (a) {
+      const specKey = "spec_" + a.specialty;
+      const specLabel = t(state, specKey) !== specKey ? t(state, specKey) : a.specialty;
+      return "<section class=\"card\"><div class=\"row-between\"><strong>" + esc(a.name) + "</strong>" +
+        statusPill(state, a.enabled ? "active" : "archived") + "</div>" +
+        "<div class=\"muted\">" + esc(specLabel) + " · " + esc(a.providerId || "") + (a.model ? " · " + esc(a.model) : "") + "</div></section>";
+    }).join("") : "<p class=\"card muted\">" + esc(t(state, "noAgents")) + "</p>";
+    return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
+      "<h1>" + esc(t(state, "agents")) + "</h1>" +
+      "<div id=\"agents-root\" data-agents-root=\"1\">" + cards + "</div>";
+  }
+
+  function mcpShellHtml(state, library) {
+    const bridges = (library && library.bridges) || [];
+    const cards = bridges.length ? bridges.map(function (b) {
+      return "<section class=\"card\"><strong>" + esc(b.name || "") + "</strong>" +
+        "<p class=\"muted mcp-url\">" + esc(b.url || "") + "</p>" +
+        "<p class=\"muted\">" + esc(b.status || "") + " · " + esc(b.trustTier || "") + "</p></section>";
+    }).join("") : "<p class=\"card muted\">" + esc(t(state, "noServers")) + "</p>";
+    return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
+      "<h1>" + esc(t(state, "mcpServers")) + "</h1>" +
+      "<div id=\"mcp-root\">" + cards + "</div>";
+  }
+
+  function pluginsShellHtml(state, library) {
+    const installs = (library && library.pluginInstalls) || [];
+    const cards = installs.length ? installs.map(function (p) {
+      return "<section class=\"card\"><strong>" + esc((p.manifest && p.manifest.name) || p.id || "") + "</strong>" +
+        "<p class=\"muted plugin-meta\">" + esc(p.id || "") + " · v" + esc(p.version || "") + " · " + esc(p.enabled ? t(state, "pluginEnabled") : t(state, "pluginDisabled")) + "</p></section>";
+    }).join("") : "<p class=\"card muted\">" + esc(t(state, "noPlugins")) + "</p>";
+    return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
+      "<h1>" + esc(t(state, "plugins")) + "</h1>" +
+      "<div id=\"plugins-root\">" + cards + "</div>";
+  }
+
+  function credentialsShellHtml(state, library) {
+    const rows = (library && library.credentials) || [];
+    const cards = rows.length ? rows.map(function (c) {
+      return "<section class=\"card\"><strong>" + esc(c.label || c.id || "") + "</strong>" +
+        "<p class=\"muted plugin-meta\">" + esc(c.ownerKind || "") + ":" + esc(c.ownerId || "") + " · " + esc(c.providerId || "") + "</p></section>";
+    }).join("") : "<p class=\"card muted\">" + esc(t(state, "noCredentials")) + "</p>";
+    return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
+      "<h1>" + esc(t(state, "credentials")) + "</h1>" +
+      "<div id=\"credentials-root\">" + cards + "</div>";
+  }
+
+  function cloudSetupShellHtml(state) {
+    return "<a class=\"back-link\" href=\"#/settings\">" + esc(t(state, "settings")) + "</a>" +
+      "<div id=\"cloud-setup-root\"><p class=\"card muted\">" + esc(t(state, "builderLoading")) + "</p></div>";
+  }
+
+  function builderShellHtml(state, workflowId) {
+    return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
+      "<div id=\"builder-root\" data-workflow-id=\"" + esc(workflowId) + "\"><p class=\"card muted\">" + esc(t(state, "builderLoading")) + "</p></div>";
+  }
+
+  function workflowExecutionsHtml(state, library, workflowId) {
+    const executions = ((library && library.executions) || []).filter((e) => e.workflowId === workflowId);
+    const wf = ((library && library.workflows) || []).find((w) => w.id === workflowId);
+    const preview = (v) => esc(JSON.stringify(v == null ? null : v, null, 1).slice(0, 2000));
+    const cards = executions.length ? executions.map(function (e) {
+      const results = (e.state && e.state.nodeResults) || {};
+      const details = Object.entries(results).map(function ([nodeId, r]) {
+        return "<details><summary>" + esc(nodeId) + " <span class=\"muted\">" + esc(r.port || "") + "</span></summary><pre>" + preview(r.json) + "</pre></details>";
+      }).join("");
+      return "<section class=\"card\"><div class=\"row-between\"><strong>" + esc(e.id.slice(0, 18)) + "</strong>" +
+        statusPill(state, e.status === "waiting_approval" ? "waitingApproval" : e.status) + "</div>" +
+        "<div class=\"muted\">" + esc(e.trigger && e.trigger.type || "") + " · " + esc(String(e.createdAt || "").slice(0, 16).replace("T", " ")) + "</div>" +
+        (e.error ? "<div class=\"alert error\" role=\"alert\">" + esc(e.error.nodeId || "") + ": " + esc(e.error.message || "") + "</div>" : "") +
+        details + "</section>";
+    }).join("") : "<p class=\"card muted\">" + esc(t(state, "noPayments")) + "</p>";
+    return "<a class=\"back-link\" href=\"#/workflows\">" + esc(t(state, "backToWorkflows")) + "</a>" +
+      "<h1>" + esc(wf ? wf.name : t(state, "workflows")) + " — " + esc(t(state, "executions")) + "</h1>" + cards;
+  }
+
   /* ---------- Shell ---------- */
   function navHtml(state, route) {
     var items = [
@@ -456,5 +566,7 @@
     projectsHtml: projectsHtml, projectFormHtml: projectFormHtml,
     documentsHtml: documentsHtml, documentFormHtml: documentFormHtml, documentDetailHtml: documentDetailHtml,
     itemRowHtml: itemRowHtml, incomeHtml: incomeHtml, paymentFormHtml: paymentFormHtml, navHtml: navHtml,
+    workflowsHtml: workflowsHtml, builderShellHtml: builderShellHtml, workflowExecutionsHtml: workflowExecutionsHtml,
+    cloudSetupShellHtml: cloudSetupShellHtml, agentsHtml: agentsHtml, mcpShellHtml: mcpShellHtml, pluginsShellHtml: pluginsShellHtml, credentialsShellHtml: credentialsShellHtml,
   };
 })();

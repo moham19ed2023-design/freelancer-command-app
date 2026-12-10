@@ -1,7 +1,11 @@
 node_modules/
+*.keystore
+*.jks
 android/app/build/
 android/build/
 android/.gradle/
 android/local.properties
 *.log
 .DS_Store
+
+cloud-agent/worker-cloudflare/dist/worker-esbuild.js

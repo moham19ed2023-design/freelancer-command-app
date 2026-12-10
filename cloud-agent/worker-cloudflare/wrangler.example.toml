@@ -1,0 +1,24 @@
+# Example wrangler config for the user's OWN Cloudflare account.
+# Build first: node tools/build-worker-esbuild.mjs
+# Then: npx wrangler deploy -c wrangler.example.toml  (after renaming
+# bindings below to the D1 database / Queue created in your account,
+# and setting secrets: MASTER_KEY_B64, INSTALL_TOKEN_HASH).
+# The single-file concat bundle (tools/build-worker-bundle.mjs) remains
+# available for dashboard paste-upload WITHOUT MCP SDK calls; the
+# esbuild bundle above is the one with real MCP transport.
+
+name = "freelancer-command-agent"
+main = "dist/worker-esbuild.js"
+compatibility_date = "2025-01-01"
+
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "freelancer-command"
+# database_id = "<your-d1-id>"
+
+# [[queues.producers]]
+# binding = "TASK_QUEUE"
+# queue = "freelancer-command-tasks"
+
+# [triggers]
+# crons = ["* * * * *"]

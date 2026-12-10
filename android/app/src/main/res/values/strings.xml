@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">مدير أعمال المستقل</string>
-    <string name="title_activity_main">مدير أعمال المستقل</string>
-    <string name="package_name">com.freelancercommand.app</string>
-    <string name="custom_url_scheme">com.freelancercommand.app</string>
+    <string name="app_name">دفتر المستقل</string>
+    <string name="title_activity_main">دفتر المستقل</string>
+    <string name="package_name" translatable="false">com.freelancerledger.app</string>
+    <string name="custom_url_scheme" translatable="false">com.freelancerledger.app</string>
 </resources>

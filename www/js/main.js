@@ -40,6 +40,16 @@
     } else if (seg[0] === "income") {
       if (seg[1] === "new") name = "payment-new";
       else name = "income";
+    } else if (seg[0] === "credentials") name = "credentials";
+    else if (seg[0] === "plugins") name = "plugins";
+    else if (seg[0] === "mcp") name = "mcp";
+    else if (seg[0] === "agents") name = "agents";
+    else if (seg[0] === "cloud-setup") name = "cloud-setup";
+    else if (seg[0] === "workflows") {
+      if (seg[1]) {
+        id = seg[1];
+        name = seg[2] === "build" ? "workflow-build" : seg[2] === "executions" ? "workflow-executions" : "workflows";
+      } else name = "workflows";
     } else if (seg[0] === "settings") name = "settings";
     else if (seg[0] === "setup") name = "setup";
     return { name: name, id: id, query: query };
@@ -236,7 +246,41 @@
   /* ---------- DOM wiring ---------- */
   var state = S().load();
 
-  function persist() { state = S().save(state); }
+  var unsaved = false;
+  function showSaveErrorBanner() {
+    if (document.getElementById("fc-save-error")) return;
+    var banner = document.createElement("div");
+    banner.id = "fc-save-error";
+    banner.className = "alert error";
+    banner.setAttribute("role", "alert");
+    banner.textContent = tr("saveFailed");
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn small";
+    btn.setAttribute("data-action", "export-json");
+    btn.textContent = tr("backupJson");
+    banner.appendChild(btn);
+    document.body.prepend(banner);
+  }
+  function hideSaveErrorBanner() {
+    var banner = document.getElementById("fc-save-error");
+    if (banner) banner.remove();
+  }
+  function persist() {
+    try {
+      state = S().save(state);
+      unsaved = false;
+      hideSaveErrorBanner();
+      return true;
+    } catch (e) {
+      // Keep the in-memory state: render() must not reload old storage over
+      // it (see render guard), or this work would be silently discarded.
+      unsaved = true;
+      try { console.error("save failed", e); } catch (e2) { /* ignore */ }
+      showSaveErrorBanner();
+      return false;
+    }
+  }
   function langNow() { return UI().lang(state); }
   function tr(key) { return UI().t(state, key); }
   function findById(list, id) { return (list || []).find(function (x) { return x.id === id; }); }
@@ -249,6 +293,12 @@
   function getNativeFiles() {
     try {
       return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeFiles) || null;
+    } catch (e) { return null; }
+  }
+
+  function getNativeBilling() {
+    try {
+      return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.NativeBilling) || null;
     } catch (e) { return null; }
   }
 
@@ -315,8 +365,25 @@
     });
   }
 
+  function loadCloudPublic() {
+    try {
+      var raw = localStorage.getItem("fcCloud1");
+      if (!raw) return null;
+      var cfg = JSON.parse(raw);
+      return cfg && cfg.endpoint ? { endpoint: cfg.endpoint, workerVersion: cfg.workerVersion || null, scriptName: cfg.scriptName || null } : null;
+    } catch (e) { return null; }
+  }
+
+  function loadWorkflowLibrary() {
+    try {
+      var raw = localStorage.getItem("fcw1");
+      var db = raw ? JSON.parse(raw) : {};
+      return { workflows: db.workflows || [], versions: db.versions || [], executions: db.executions || [], agents: db.agents || [], bridges: db.bridges || [], pluginInstalls: db.pluginInstalls || [], pluginRepos: db.pluginRepos || [], credentials: db.credentials || [] };
+    } catch (e) { return { workflows: [], versions: [], executions: [] }; }
+  }
+
   function render() {
-    state = S().load();
+    if (!unsaved) state = S().load();
     var route = parseRoute(location.hash);
     document.documentElement.lang = langNow();
     document.documentElement.dir = langNow() === "ar" ? "rtl" : "ltr";
@@ -348,7 +415,15 @@
         case "document-detail": html = UI().documentDetailHtml(state, route.id); break;
         case "income": html = UI().incomeHtml(state); break;
         case "payment-new": html = UI().paymentFormHtml(state, null, null, route.query); break;
-        case "settings": html = UI().settingsHtml(state); break;
+        case "workflows": html = UI().workflowsHtml(state, loadWorkflowLibrary()); break;
+        case "workflow-build": html = UI().builderShellHtml(state, route.id); break;
+        case "workflow-executions": html = UI().workflowExecutionsHtml(state, loadWorkflowLibrary(), route.id); break;
+        case "credentials": html = UI().credentialsShellHtml(state, loadWorkflowLibrary()); break;
+        case "plugins": html = UI().pluginsShellHtml(state, loadWorkflowLibrary()); break;
+        case "mcp": html = UI().mcpShellHtml(state, loadWorkflowLibrary()); break;
+        case "agents": html = UI().agentsHtml(state, loadWorkflowLibrary()); break;
+        case "cloud-setup": html = UI().cloudSetupShellHtml(state); break;
+        case "settings": html = UI().settingsHtml(state, loadCloudPublic()); break;
         default: html = UI().dashboardHtml(state);
       }
     }
@@ -366,6 +441,7 @@
     if (!box) {
       box = document.createElement("div");
       box.className = "alert error";
+      box.setAttribute("role", "alert");
       form.prepend(box);
     }
     box.textContent = tr(msgKey);
@@ -390,6 +466,17 @@
       state.profile.email = str(data.email); state.profile.phone = str(data.phone);
       state.settings.baseCurrency = data.baseCurrency; state.settings.lang = data.lang === "en" ? "en" : "ar";
       persist(); redirect("#/dashboard"); return;
+    }
+
+    if (form.id === "form-workflow-new") {
+      ev.preventDefault();
+      var wfName = str(data.name);
+      if (!wfName || !globalThis.FCBuilderModel) { showError(form, "required"); return; }
+      var lib = globalThis.FCBuilderModel.createWorkflowLibrary(localStorage);
+      lib.createWorkflow(wfName, globalThis.FCBuilderModel.createEmptyGraph(wfName)).then(function (res) {
+        redirect("#/workflows/" + res.workflow.id + "/build");
+      }).catch(function () { showError(form, "required"); });
+      return;
     }
 
     if (form.id === "form-profile") {
@@ -501,7 +588,15 @@
     }
     if (action === "delete-payment") {
       if (!confirm(tr("deleteConfirm"))) return;
+      var deletedPay = findById(state.payments, id);
       state.payments = state.payments.filter(function (p) { return p.id !== id; });
+      // Re-open a fully-paid invoice whose last covering payment was deleted.
+      if (deletedPay && deletedPay.documentId) {
+        var linkedDoc = findById(state.documents, deletedPay.documentId);
+        if (linkedDoc && linkedDoc.status === "paid" && D().balanceMinor(linkedDoc, state.payments) > 0) {
+          linkedDoc.status = "sent";
+        }
+      }
       persist(); render(); return;
     }
     if (action === "delete-document") {
@@ -537,6 +632,42 @@
       delete state.settings.fxRatesManual[el.getAttribute("data-cur")];
       persist(); render(); return;
     }
+    if (action === "buy-lifetime" || action === "restore-purchases") {
+      var method = action === "buy-lifetime" ? "purchase" : "restorePurchases";
+      var started = globalThis.FCBilling.billingViaBridge(getNativeBilling(), method, {}, function () {
+        showToast(tr("billingUnavailable"));
+      });
+      if (started.method === "fallback") return;
+      started.promise.then(function (res) {
+        var applied = globalThis.FCBilling.applyPurchaseResult(state, res);
+        if (applied.ok) {
+          state.entitlement = applied.entitlement;
+          persist();
+          showToast(tr("purchaseSuccess"));
+          render();
+        } else {
+          showToast(tr(action === "buy-lifetime" ? "purchaseFailed" : "noPurchaseFound"));
+        }
+      }).catch(function () { showToast(tr("purchaseFailed")); });
+      return;
+    }
+    if (action === "sync-cloud") {
+      (async function () {
+        try {
+          var client = globalThis.FCCloudClient.defaultCloudClient();
+          var rawDb = {};
+          try { rawDb = JSON.parse(localStorage.getItem("fcw1") || "{}"); } catch (e2) { rawDb = {}; }
+          var localDb = { workflows: rawDb.workflows || [], versions: rawDb.versions || [], executions: rawDb.executions || [] };
+          await client.syncDefinitions(localDb);
+          var cloud = await client.pullDefinitions();
+          var merged = globalThis.FCCloudClient.mergeCloudIntoLocal(rawDb, cloud);
+          localStorage.setItem("fcw1", JSON.stringify(merged.db));
+          showToast(tr("syncDone"));
+          render();
+        } catch (e3) { showToast(tr("cloudNotLinked")); }
+      })();
+      return;
+    }
     if (action === "export-json") {
       var stamp = S().todayISO().replace(/-/g, "");
       downloadText("freelancer-backup-" + stamp + ".json", globalThis.FCBackup.makeBackup(state), "application/json;charset=utf-8");
@@ -547,7 +678,7 @@
       var text = "";
       if (kindCsv === "clients") text = globalThis.FCBackup.clientsCsv(state.clients);
       else if (kindCsv === "projects") text = globalThis.FCBackup.projectsCsv(state.projects);
-      else if (kindCsv === "documents") text = globalThis.FCBackup.documentsCsv(state.documents);
+      else if (kindCsv === "documents") text = globalThis.FCBackup.documentsCsv(state.documents, state.payments, S().todayISO());
       else if (kindCsv === "payments") text = globalThis.FCBackup.paymentsCsv(state.payments);
       downloadText("freelancer-" + kindCsv + "-" + S().todayISO().replace(/-/g, "") + ".csv", "\ufeff" + text, "text/csv;charset=utf-8");
       return;
@@ -582,4 +713,18 @@
 
   window.addEventListener("hashchange", render);
   render();
+
+  // Silent restore: a reinstall/reinstall-on-new-phone user who already
+  // bought lifetime gets unlocked without visiting Settings. Failures are
+  // ignored (offline, no Play) - the locally stored entitlement governs.
+  if (getNativeBilling()) {
+    globalThis.FCBilling.billingViaBridge(getNativeBilling(), "restorePurchases", {}, null).promise.then(function (res) {
+      var applied = globalThis.FCBilling.applyPurchaseResult(state, res);
+      if (applied.ok && !(state.entitlement && state.entitlement.unlocked)) {
+        state.entitlement = applied.entitlement;
+        persist();
+        render();
+      }
+    }).catch(function () { /* keep local entitlement */ });
+  }
 })();

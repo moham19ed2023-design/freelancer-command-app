@@ -1,4 +1,4 @@
-package com.freelancercommand.app;
+package com.freelancerledger.app;
 
 import android.app.Activity;
 import android.content.ContentValues;
