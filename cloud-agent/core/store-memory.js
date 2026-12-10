@@ -24,6 +24,9 @@ export class InMemoryStore {
     this.agentMemory = new Map();
     this.pluginInstalls = new Map();
     this.pluginRepos = new Map();
+    this.events = new Map();
+    this.eventIdem = new Set();
+    this.triggers = new Map();
   }
 
   async putWorkflow(w) { this.workflows.set(w.id, clone(w)); return clone(w); }
@@ -178,6 +181,42 @@ export class InMemoryStore {
   async deletePluginInstall(id) {
     this.pluginInstalls.delete(id);
     for (const [cid, c] of [...this.credentials.entries()]) if (c.ownerKind === "plugin" && c.ownerId === id) this.credentials.delete(cid);
+  }
+  async insertEvent(e) {
+    if (e.idempotencyKey) {
+      const k = e.userId + "|" + e.idempotencyKey;
+      if (this.eventIdem.has(k)) throw new UniqueViolation("duplicate event idempotency key");
+      this.eventIdem.add(k);
+    }
+    this.events.set(e.id, clone(e)); return clone(e);
+  }
+  async getEvent(id) { return clone(this.events.get(id) || null); }
+  async updateEvent(id, patch) {
+    const cur = this.events.get(id);
+    if (!cur) throw new NotFoundError("event not found");
+    const next = { ...cur, ...clone(patch), id: cur.id };
+    this.events.set(id, next); return clone(next);
+  }
+  async listEvents({ userId, type, limit = 500 } = {}) {
+    return [...this.events.values()]
+      .filter((e) => (!userId || e.userId === userId) && (!type || e.type === type))
+      .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+      .slice(0, limit).map(clone);
+  }
+  async putTrigger(t) { this.triggers.set(t.id, clone(t)); return clone(t); }
+  async getTrigger(id) { return clone(this.triggers.get(id) || null); }
+  async listTriggers({ userId, type, workflowId, limit = 500 } = {}) {
+    return [...this.triggers.values()]
+      .filter((t) => (!userId || t.userId === userId) && (!type || t.type === type) && (!workflowId || t.workflowId === workflowId))
+      .slice(0, limit).map(clone);
+  }
+  async getTriggerByWebhookSlug(slug) {
+    if (!slug) return null;
+    return clone([...this.triggers.values()].find((t) => t.webhookSlug === slug) || null) || null;
+  }
+  async deleteTrigger(id) {
+    this.triggers.delete(id);
+    for (const [cid, c] of [...this.credentials.entries()]) if (c.ownerKind === "trigger" && c.ownerId === id) this.credentials.delete(cid);
   }
   async putPluginRepo(r) { this.pluginRepos.set(r.id, clone(r)); return clone(r); }
   async getPluginRepo(id) { return clone(this.pluginRepos.get(id) || null); }

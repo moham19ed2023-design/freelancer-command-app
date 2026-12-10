@@ -33,3 +33,8 @@ export {
   parsePluginSemver, comparePluginSemver, satisfiesPluginRange,
   samplePluginManifests, samplePluginPackages,
 } from "./plugins.js";
+export {
+  EVENT_TYPES, TRIGGER_TYPES, BUILTIN_TRIGGER_TYPES, TriggerError,
+  createEventBus, createTriggerService, parseCronExpression, computeNextScheduleRun,
+  validatePayloadAgainstSchema, matchesEventTypePattern, matchesEventFilter,
+} from "./triggers.js";

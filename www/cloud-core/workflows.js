@@ -33,6 +33,16 @@ function scanParamsForSecrets(params, path, errors) {
   }
 }
 
+// Custom (plugin) trigger node types: types ending in ".trigger" or
+// registered with isTrigger:true are treated as workflow starts too.
+// The engine passes its registry's trigger-type set here.
+let customTriggerTypes = new Set();
+export function setCustomTriggerTypes(types) { customTriggerTypes = new Set(types || []); }
+function isCustomTriggerType(type) {
+  const t = String(type || "");
+  return customTriggerTypes.has(t) || t.endsWith(".trigger");
+}
+
 export function validateWorkflow(graph) {
   const errors = [];
   const err = (code, path, message) => errors.push({ code, path, message });
@@ -102,7 +112,7 @@ export function validateWorkflow(graph) {
     }
   }
 
-  const triggers = [...byId.values()].filter((n) => String(n.type || "").startsWith("trigger."));
+  const triggers = [...byId.values()].filter((n) => String(n.type || "").startsWith("trigger.") || isCustomTriggerType(n.type));
   if (triggers.length === 0) err("missing_trigger", "$.nodes", "workflow needs at least one trigger node");
   const starts = triggers.filter((n) => !incoming.has(n.id));
   if (triggers.length > 0 && starts.length !== 1) {

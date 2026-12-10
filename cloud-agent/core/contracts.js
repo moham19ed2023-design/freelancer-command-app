@@ -40,6 +40,9 @@ export const CREDENTIAL_KINDS = ["ai", "mcp_oauth", "mcp_key"];
  *  deleteAgentMemory(id) / clearAgentMemory(agentId)
  *  putPluginInstall(rec) / getPluginInstall(id) / listPluginInstalls() / deletePluginInstall(id) (cascades plugin credentials)
  *  putPluginRepo(r) / getPluginRepo(id) / listPluginRepos() / deletePluginRepo(id)
+ *  insertEvent(e) (UNIQUE user_id+idempotency_key) / getEvent(id) / updateEvent(id, patch) / listEvents({userId,type,limit})
+ *  putTrigger(t) / getTrigger(id) / listTriggers({userId,type,workflowId,limit}) / deleteTrigger(id) (cascades trigger credentials)
+ *  getTriggerByWebhookSlug(slug)
  *
  * Crypto adapter interface (async):
  *  encrypt(plaintextUtf8, keyVersion) -> { nonceB64, ciphertextB64 }

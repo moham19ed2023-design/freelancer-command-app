@@ -38,6 +38,7 @@ export class FakeD1Stmt {
     if (table === "tool_permissions") return row.bridge_id + "|" + row.tool_name;
     if (table === "usage_counters") return row.user_id + "|" + row.day;
     if (table === "discovery_cache") return row.bridge_id;
+    if (table === "events") return row.idempotency_key ? row.user_id + "|" + row.idempotency_key : row.id;
     return row.id;
   }
   async run() {
@@ -51,6 +52,11 @@ export class FakeD1Stmt {
       if (table === "agent_tasks") {
         for (const r of store.values()) {
           if (r.user_id === row.user_id && r.idempotency_key === row.idempotency_key) throw new Error("UNIQUE constraint failed: agent_tasks.user_id, agent_tasks.idempotency_key");
+        }
+      }
+      if (table === "events" && row.idempotency_key) {
+        for (const r of store.values()) {
+          if (r.user_id === row.user_id && r.idempotency_key === row.idempotency_key) throw new Error("UNIQUE constraint failed: events.user_id, events.idempotency_key");
         }
       }
       const key = this._keyFor(table, row);

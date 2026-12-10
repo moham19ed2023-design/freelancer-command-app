@@ -7,7 +7,7 @@ const PATTERNS = [
   /bearer\s+[A-Za-z0-9._~+\/-]+=* /gi,
   /bearer\s+[A-Za-z0-9._~+\/-]+/gi,
   /(?:sk-ant-|sk-|cfat_|sbp_|sb_secret_|ghp_|AKIA)[A-Za-z0-9_\-]{8,}/g,
-  /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\s*[:=]\s*\S+/gi,
+  /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|token|secret)\s*[:=]\s*\S+/gi,
 ];
 
 export function redactSecrets(text, secrets = []) {

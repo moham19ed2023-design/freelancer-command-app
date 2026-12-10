@@ -256,6 +256,22 @@ globalThis.FCNodeCatalog = {
     },
     {
       "typeVersion": 1,
+      "description": "Internal event subscription (Event Bus); payload arrives as the trigger input.",
+      "riskClass": "read",
+      "external": false,
+      "parameters": {
+        "eventType": {
+          "type": "string",
+          "description": "Event type or pattern, e.g. workflow.completed (the Trigger definition binding is authoritative at runtime)"
+        }
+      },
+      "ports": [
+        "main"
+      ],
+      "type": "trigger.event"
+    },
+    {
+      "typeVersion": 1,
       "description": "Manual trigger (run from the app or API).",
       "riskClass": "read",
       "external": false,
@@ -274,6 +290,14 @@ globalThis.FCNodeCatalog = {
         "feedId": {
           "type": "string",
           "description": "Feed identifier passed to the transport"
+        },
+        "url": {
+          "type": "string",
+          "description": "Poll target URL (https, SSRF-guarded)"
+        },
+        "intervalMs": {
+          "type": "integer",
+          "description": "Poll interval in ms (min enforced by trigger service)"
         }
       },
       "ports": [
@@ -289,8 +313,55 @@ globalThis.FCNodeCatalog = {
       "parameters": {
         "cron": {
           "type": "string",
-          "required": true,
-          "description": "Cron expression"
+          "description": "Cron expression (when kind=cron)"
+        },
+        "kind": {
+          "type": "enum",
+          "enum": [
+            "cron",
+            "daily",
+            "weekly",
+            "monthly",
+            "once",
+            "interval"
+          ],
+          "description": "Schedule kind"
+        },
+        "time": {
+          "type": "string",
+          "description": "HH:MM wall time (daily/weekly/monthly)"
+        },
+        "weekday": {
+          "type": "integer",
+          "description": "0=Sunday..6=Saturday (weekly)"
+        },
+        "dayOfMonth": {
+          "type": "integer",
+          "description": "1..31 (monthly)"
+        },
+        "at": {
+          "type": "string",
+          "description": "ISO instant (once)"
+        },
+        "intervalMs": {
+          "type": "integer",
+          "description": "Interval length in ms (interval)"
+        },
+        "anchorAt": {
+          "type": "string",
+          "description": "ISO anchor instant (interval)"
+        },
+        "timezone": {
+          "type": "string",
+          "description": "IANA timezone, e.g. America/New_York"
+        },
+        "missed": {
+          "type": "enum",
+          "enum": [
+            "skip",
+            "run_once"
+          ],
+          "description": "Missed-slot handling"
         }
       },
       "ports": [
@@ -306,8 +377,19 @@ globalThis.FCNodeCatalog = {
       "parameters": {
         "secretRef": {
           "type": "string",
-          "required": true,
           "description": "Vault credential reference id for the shared secret"
+        },
+        "payloadSchema": {
+          "type": "object",
+          "description": "JSON-schema-lite for the webhook payload"
+        },
+        "rateLimitMaxRequests": {
+          "type": "integer",
+          "description": "Max requests per window"
+        },
+        "rateLimitWindowMs": {
+          "type": "integer",
+          "description": "Rate window in ms"
         }
       },
       "ports": [

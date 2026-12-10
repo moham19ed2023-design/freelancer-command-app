@@ -13,7 +13,7 @@
 import { FencedError, NotFoundError } from "./contracts.js";
 import { evaluateExpression, evalTemplate, isTruthy } from "./expressions.js";
 import { clone, newId, stableStringify } from "./util.js";
-import { createWorkflowService, validateWorkflow, IntegrityError, ValidationError } from "./workflows.js";
+import { createWorkflowService, validateWorkflow, IntegrityError, ValidationError, setCustomTriggerTypes } from "./workflows.js";
 import { appendAudit } from "./tasks.js";
 import { createNodeRegistry, validateNodeParams, isPortAllowed } from "./nodes-registry.js";
 import { registerBuiltinNodes } from "./nodes-builtin.js";
@@ -43,11 +43,13 @@ export function findStartNode(graph) {
   return starts[0] || triggers[0] || (graph.nodes || [])[0] || null;
 }
 
-export function createWorkflowEngine({ store, taskService, hashFn, now = () => new Date().toISOString(), nodeRegistry = null, financeHost = null, notifySenders = {}, pollTransportFactory = null, agentRuntime = null, agentSupervisor = null, mcpGateway = null, pluginRegistry = null }) {
+export function createWorkflowEngine({ onExecutionFinished = null, store, taskService, hashFn, now = () => new Date().toISOString(), nodeRegistry = null, financeHost = null, notifySenders = {}, pollTransportFactory = null, agentRuntime = null, agentSupervisor = null, mcpGateway = null, pluginRegistry = null }) {
   if (!store || !taskService || typeof hashFn !== "function") throw new Error("engine requires store, taskService and hashFn");
   const workflows = createWorkflowService({ store, hashFn, now });
   const registry = nodeRegistry || createNodeRegistry();
   registerBuiltinNodes(registry, { financeHost, notifySenders, pollTransportFactory, mcpGateway });
+  const refreshTriggerTypes = () => setCustomTriggerTypes(registry.list().filter((p) => p.isTrigger).map((p) => p.type));
+  refreshTriggerTypes();
   if (agentRuntime) {
     registry.registerIfAbsent("agent.run", {
       description: "Run a specialist agent with the current item as context.",
@@ -316,8 +318,8 @@ export function createWorkflowEngine({ store, taskService, hashFn, now = () => n
     registerProvider(type, provider) { registry.register(type, provider); },
     listNodeTypes() { return registry.list(); },
     async rehydratePlugins() { if (pluginRegistry) await pluginRegistry.rehydrate(); },
-    async createWorkflow(args) { if (pluginRegistry) await pluginRegistry.rehydrate(); assertKnownTypes(args.graph); return workflows.createWorkflow(args); },
-    async saveNewVersion(id, graph, opts) { if (pluginRegistry) await pluginRegistry.rehydrate(); assertKnownTypes(graph); return workflows.saveNewVersion(id, graph, opts); },
+    async createWorkflow(args) { if (pluginRegistry) await pluginRegistry.rehydrate(); refreshTriggerTypes(); assertKnownTypes(args.graph); return workflows.createWorkflow(args); },
+    async saveNewVersion(id, graph, opts) { if (pluginRegistry) await pluginRegistry.rehydrate(); refreshTriggerTypes(); assertKnownTypes(graph); return workflows.saveNewVersion(id, graph, opts); },
     restoreVersion: (id, versionId, opts) => workflows.restoreVersion(id, versionId, opts),
     listVersions: (id) => workflows.listVersions(id),
 
@@ -411,7 +413,11 @@ export function createWorkflowEngine({ store, taskService, hashFn, now = () => n
     async runExecution(executionId, { workerId = "local", leaseSeconds = 30, maxSteps = HARD_MAX_STEPS } = {}) {
       const auth = await this.claimExecution(executionId, { workerId, leaseSeconds });
       if (!auth) return getExecutionOrThrow(executionId);
-      return this.runClaimed(auth, { maxSteps });
+      const finished = await this.runClaimed(auth, { maxSteps });
+      if (onExecutionFinished && ["succeeded", "failed"].includes(finished.status)) {
+        try { await onExecutionFinished({ execution: finished, status: finished.status }); } catch { /* chaining must never break the run */ }
+      }
+      return finished;
     },
 
     async decideApproval(approvalId, decision) {

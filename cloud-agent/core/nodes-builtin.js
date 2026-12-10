@@ -24,24 +24,55 @@ export function registerBuiltinNodes(registry, deps = {}) {
     description: "Manual trigger (run from the app or API).",
     riskClass: "read", ports: ["main"], handler: passthrough,
   });
+  reg("trigger.event", {
+    description: "Internal event subscription (Event Bus); payload arrives as the trigger input.",
+    riskClass: "read", ports: ["main"],
+    parameters: { eventType: { type: "string", description: "Event type or pattern, e.g. workflow.completed (the Trigger definition binding is authoritative at runtime)" } },
+    handler: passthrough,
+  });
   reg("trigger.schedule", {
     description: "Schedule trigger; materialized by the scheduler binding.",
     riskClass: "read", ports: ["main"],
-    parameters: { cron: { type: "string", required: true, description: "Cron expression" } },
+    parameters: {
+      cron: { type: "string", description: "Cron expression (when kind=cron)" },
+      kind: { type: "enum", enum: ["cron", "daily", "weekly", "monthly", "once", "interval"], description: "Schedule kind" },
+      time: { type: "string", description: "HH:MM wall time (daily/weekly/monthly)" },
+      weekday: { type: "integer", description: "0=Sunday..6=Saturday (weekly)" },
+      dayOfMonth: { type: "integer", description: "1..31 (monthly)" },
+      at: { type: "string", description: "ISO instant (once)" },
+      intervalMs: { type: "integer", description: "Interval length in ms (interval)" },
+      anchorAt: { type: "string", description: "ISO anchor instant (interval)" },
+      timezone: { type: "string", description: "IANA timezone, e.g. America/New_York" },
+      missed: { type: "enum", enum: ["skip", "run_once"], description: "Missed-slot handling" },
+    },
     handler: passthrough,
   });
   reg("trigger.webhook", {
     description: "Webhook trigger; ingress verifies the shared secret before an execution is created.",
     riskClass: "read", ports: ["main"],
-    parameters: { secretRef: { type: "string", required: true, description: "Vault credential reference id for the shared secret" } },
+    parameters: {
+      secretRef: { type: "string", description: "Vault credential reference id for the shared secret" },
+      payloadSchema: { type: "object", description: "JSON-schema-lite for the webhook payload" },
+      rateLimitMaxRequests: { type: "integer", description: "Max requests per window" },
+      rateLimitWindowMs: { type: "integer", description: "Rate window in ms" },
+    },
     handler: passthrough,
   });
   reg("trigger.poll", {
-    description: "Polling source with a persisted cursor.",
+    description: "Polling source. Items arrive via the Phase-8 Polling Engine as the trigger input (the node itself is a passthrough).",
     riskClass: "read", ports: ["main"], external: true,
-    parameters: { feedId: { type: "string", description: "Feed identifier passed to the transport" } },
+    parameters: {
+      feedId: { type: "string", description: "Feed identifier passed to the transport" },
+      url: { type: "string", description: "Poll target URL (https, SSRF-guarded)" },
+      intervalMs: { type: "integer", description: "Poll interval in ms (min enforced by trigger service)" },
+    },
     handler: async ({ item, vars, node }) => {
-      if (!pollTransportFactory) throw new Error("poll transport unavailable (no pollTransportFactory configured)");
+      // Legacy direct-execution path (Phase-2 contract): when an engine
+      // is run without the Polling Engine, poll inline via the injected
+      // transport. Trigger-Service executions arrive with items/cursor
+      // already in the input and skip straight through.
+      if (Array.isArray(item.json.items) || item.json.cursor != null) return { item, port: "main" };
+      if (!pollTransportFactory) return { item, port: "main" };
       const transport = pollTransportFactory(node);
       const cursor = vars.__pollCursor || null;
       const result = await transport.poll({ cursor, parameters: node.parameters || {} });
@@ -50,7 +81,6 @@ export function registerBuiltinNodes(registry, deps = {}) {
       return { item, port: "main" };
     },
   });
-
   reg("flow.set", {
     description: "Set variables / output fields from expressions.",
     riskClass: "draft", ports: ["main"],

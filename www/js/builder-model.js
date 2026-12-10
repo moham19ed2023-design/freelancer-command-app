@@ -287,7 +287,7 @@
       tasks: [], approvals: [], audit: [], credentials: [], bridges: [],
       toolPermissions: [], discoveries: {}, schedules: [], usage: {},
       workflows: [], versions: [], executions: [], agents: [], agentMemory: [],
-      pluginInstalls: [], pluginRepos: [],
+      pluginInstalls: [], pluginRepos: [], events: [], triggers: [],
     };
   }
   function createLocalStore(storage, key = "fcw1") {
@@ -473,6 +473,47 @@
       },
       async getPluginRepo(id) { return clone(byId(load().pluginRepos || [], id)); },
       async listPluginRepos() { return clone(load().pluginRepos || []); },
+      async insertEvent(e) {
+        const db = load(); db.events = db.events || [];
+        if (e.idempotencyKey && db.events.some((x) => x.userId === e.userId && x.idempotencyKey === e.idempotencyKey)) throw new Error("UNIQUE duplicate event idempotency key");
+        db.events.push(clone(e)); save(db); return clone(e);
+      },
+      async getEvent(id) { return clone(byId(load().events || [], id)); },
+      async updateEvent(id, patch) {
+        const db = load(); db.events = db.events || [];
+        const cur = byId(db.events, id);
+        if (!cur) throw new Error("event not found");
+        Object.assign(cur, clone(patch), { id: cur.id });
+        save(db); return clone(cur);
+      },
+      async listEvents({ userId, type, limit = 500 } = {}) {
+        return clone((load().events || [])
+          .filter((e) => (!userId || e.userId === userId) && (!type || e.type === type))
+          .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))
+          .slice(0, limit));
+      },
+      async putTrigger(t) {
+        const db = load(); db.triggers = db.triggers || [];
+        const i = db.triggers.findIndex((x) => x.id === t.id);
+        if (i >= 0) db.triggers[i] = clone(t); else db.triggers.push(clone(t));
+        save(db); return clone(t);
+      },
+      async getTrigger(id) { return clone(byId(load().triggers || [], id)); },
+      async listTriggers({ userId, type, workflowId, limit = 500 } = {}) {
+        return clone((load().triggers || [])
+          .filter((t) => (!userId || t.userId === userId) && (!type || t.type === type) && (!workflowId || t.workflowId === workflowId))
+          .slice(0, limit));
+      },
+      async getTriggerByWebhookSlug(slug) {
+        if (!slug) return null;
+        return clone((load().triggers || []).find((t) => t.webhookSlug === slug) || null);
+      },
+      async deleteTrigger(id) {
+        const db = load();
+        db.triggers = (db.triggers || []).filter((x) => x.id !== id);
+        db.credentials = db.credentials.filter((c) => !(c.ownerKind === "trigger" && c.ownerId === id));
+        save(db);
+      },
       async deletePluginRepo(id) {
         const db = load(); db.pluginRepos = (db.pluginRepos || []).filter((x) => x.id !== id); save(db);
       },

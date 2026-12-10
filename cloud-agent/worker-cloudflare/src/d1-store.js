@@ -337,4 +337,80 @@ export class D1Store {
     return (res.results || []).map((r) => this._rowPluginRepo(r));
   }
   async deletePluginRepo(id) { await this.stmt(`DELETE FROM plugin_repos WHERE id=?`, id).run(); }
+  /* --- Events + Triggers (Phase 8) --- */
+  _rowEvent(r) {
+    return r ? {
+      id: r.id, userId: r.user_id, type: r.type, source: r.source,
+      idempotencyKey: r.idempotency_key || null,
+      occurredAt: r.occurred_at, receivedAt: r.received_at, late: !!r.late,
+      status: r.status, payload: pj(r.payload_json) || {},
+      triggerIds: pj(r.trigger_ids_json) || [], routeTaskIds: pj(r.route_task_ids_json) || [],
+      attempts: r.attempts || 0, error: r.error || null,
+      version: r.version || 1, createdAt: r.created_at, updatedAt: r.updated_at,
+    } : null;
+  }
+  async insertEvent(e) {
+    try {
+      await this.stmt(`INSERT INTO events (id,user_id,type,source,idempotency_key,occurred_at,received_at,late,status,payload_json,trigger_ids_json,route_task_ids_json,attempts,error,version,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        e.id, e.userId, e.type, e.source || "local", e.idempotencyKey || null, e.occurredAt, e.receivedAt,
+        b(!!e.late), e.status || "received", js(e.payload || {}), js(e.triggerIds || []), js(e.routeTaskIds || []),
+        e.attempts || 0, e.error || null, e.version || 1, e.createdAt, e.updatedAt).run();
+    } catch (err) {
+      if (/unique|constraint/i.test(String(err && err.message))) throw new UniqueViolation("duplicate event idempotency key");
+      throw err;
+    }
+    return this.getEvent(e.id);
+  }
+  async getEvent(id) { return this._rowEvent(await this.stmt(`SELECT * FROM events WHERE id=?`, id).first()); }
+  async updateEvent(id, patch) {
+    const cur = await this.getEvent(id);
+    if (!cur) throw new NotFoundError("event not found");
+    const next = { ...cur, ...patch, id: cur.id };
+    await this.stmt(`UPDATE events SET status=?,trigger_ids_json=?,route_task_ids_json=?,attempts=?,error=?,updated_at=? WHERE id=?`,
+      next.status, js(next.triggerIds || []), js(next.routeTaskIds || []), next.attempts || 0, next.error || null, next.updatedAt, id).run();
+    return this.getEvent(id);
+  }
+  async listEvents({ userId, type, limit = 500 } = {}) {
+    const conds = [], args = [];
+    if (userId) { conds.push("user_id=?"); args.push(userId); }
+    if (type) { conds.push("type=?"); args.push(type); }
+    const where = conds.length ? " WHERE " + conds.join(" AND ") : "";
+    const res = await this.stmt(`SELECT * FROM events${where} ORDER BY created_at, rowid LIMIT ?`, ...args, limit).all();
+    return (res.results || []).map((r) => this._rowEvent(r));
+  }
+  _rowTrigger(r) {
+    return r ? {
+      id: r.id, userId: r.user_id, type: r.type, name: r.name, workflowId: r.workflow_id, nodeId: r.node_id || null,
+      enabled: !!r.enabled, config: pj(r.config_json) || {}, filter: pj(r.filter_json) || {},
+      riskClass: r.risk_class, retryPolicy: pj(r.retry_policy_json) || { maxAttempts: 3 },
+      state: pj(r.state_json) || {}, webhookSlug: r.webhook_slug || null, webhookSecretRef: r.webhook_secret_ref || null,
+      version: r.version || 1, createdAt: r.created_at, updatedAt: r.updated_at,
+    } : null;
+  }
+  async putTrigger(t) {
+    await this.stmt(`INSERT INTO triggers (id,user_id,type,name,workflow_id,node_id,enabled,config_json,filter_json,risk_class,retry_policy_json,state_json,webhook_slug,webhook_secret_ref,version,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name,workflow_id=excluded.workflow_id,node_id=excluded.node_id,enabled=excluded.enabled,config_json=excluded.config_json,filter_json=excluded.filter_json,risk_class=excluded.risk_class,retry_policy_json=excluded.retry_policy_json,state_json=excluded.state_json,webhook_slug=excluded.webhook_slug,webhook_secret_ref=excluded.webhook_secret_ref,version=excluded.version,updated_at=excluded.updated_at`,
+      t.id, t.userId, t.type, t.name || t.type, t.workflowId, t.nodeId || null, b(t.enabled !== false),
+      js(t.config || {}), js(t.filter || {}), t.riskClass || "read", js(t.retryPolicy || { maxAttempts: 3 }),
+      js(t.state || {}), t.webhookSlug || null, t.webhookSecretRef || null, t.version || 1, t.createdAt, t.updatedAt).run();
+    return this.getTrigger(t.id);
+  }
+  async getTrigger(id) { return this._rowTrigger(await this.stmt(`SELECT * FROM triggers WHERE id=?`, id).first()); }
+  async listTriggers({ userId, type, workflowId, limit = 500 } = {}) {
+    const conds = [], args = [];
+    if (userId) { conds.push("user_id=?"); args.push(userId); }
+    if (type) { conds.push("type=?"); args.push(type); }
+    if (workflowId) { conds.push("workflow_id=?"); args.push(workflowId); }
+    const where = conds.length ? " WHERE " + conds.join(" AND ") : "";
+    const res = await this.stmt(`SELECT * FROM triggers${where} ORDER BY created_at LIMIT ?`, ...args, limit).all();
+    return (res.results || []).map((r) => this._rowTrigger(r));
+  }
+  async getTriggerByWebhookSlug(slug) {
+    if (!slug) return null;
+    return this._rowTrigger(await this.stmt(`SELECT * FROM triggers WHERE webhook_slug=?`, slug).first());
+  }
+  async deleteTrigger(id) {
+    await this.stmt(`DELETE FROM credentials WHERE owner_kind='trigger' AND owner_id=?`, id).run();
+    await this.stmt(`DELETE FROM triggers WHERE id=?`, id).run();
+  }
 }

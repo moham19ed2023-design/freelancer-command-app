@@ -205,3 +205,51 @@ CREATE TABLE IF NOT EXISTS plugin_repos (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+
+-- Events + Triggers (Phase 8). One deployment = one user account, so
+-- user_id is the deployment owner ('local' in the app) and every query
+-- still scopes by it for defense in depth. Webhook secrets live only
+-- in credentials (owner_kind='trigger'), never in these tables.
+CREATE TABLE IF NOT EXISTS events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'local',
+  idempotency_key TEXT,
+  occurred_at TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  late INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'received',
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  trigger_ids_json TEXT NOT NULL DEFAULT '[]',
+  route_task_ids_json TEXT NOT NULL DEFAULT '[]',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(user_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS idx_events_user_type ON events(user_id, type, created_at);
+
+CREATE TABLE IF NOT EXISTS triggers (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  workflow_id TEXT NOT NULL,
+  node_id TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  config_json TEXT NOT NULL DEFAULT '{}',
+  filter_json TEXT NOT NULL DEFAULT '{}',
+  risk_class TEXT NOT NULL DEFAULT 'read',
+  retry_policy_json TEXT NOT NULL DEFAULT '{"maxAttempts":3}',
+  state_json TEXT NOT NULL DEFAULT '{}',
+  webhook_slug TEXT,
+  webhook_secret_ref TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_triggers_user ON triggers(user_id, type, workflow_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_triggers_slug ON triggers(webhook_slug);
