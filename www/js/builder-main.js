@@ -8,7 +8,7 @@ import {
   createWorkflowEngine, createTaskService, validateWorkflow, createAgentRegistry,
   createAgentRuntime, createSupervisor, createProviderRegistry, createMockProvider,
   createOpenAiCompatibleProvider, createPolicy, createVault, createMcpGateway,
-  createNodeRegistry, createPluginRegistry,
+  createNodeRegistry, createPluginRegistry, createEventBus, createTriggerService,
 } from "../cloud-core/index.js";
 import { createFetchTransportFactory, browserDnsResolver, isLocalOrigin } from "./mcp-browser-transport.js";
 
@@ -152,7 +152,7 @@ async function createLocalAgentRuntime(store, workflowService, nodeRegistry = nu
   }) : null;
   const runtime = createAgentRuntime({ store, registry, policy, vault, providers, financeHost: financeHostFromLocal(), workflowService, mcpGateway: gateway, pluginRegistry: plugins });
   const supervisor = createSupervisor({ runtime, registry, store });
-  return { runtime, supervisor, registry, gateway, plugins };
+  return { runtime, supervisor, registry, gateway, plugins, vault, policy };
 }
 
 async function mountBuilder(workflowId) {
@@ -171,10 +171,30 @@ async function mountBuilder(workflowId) {
     let engineRef = null;
     const workflowServiceProxy = { createWorkflow: (args) => engineRef.workflows.createWorkflow(args) };
     const nodeRegistry = createNodeRegistry();
-    const { runtime, supervisor, gateway, plugins } = await createLocalAgentRuntime(store, workflowServiceProxy, nodeRegistry);
-    engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, now: nowFn, financeHost: financeHostFromLocal(), agentRuntime: runtime, agentSupervisor: supervisor, mcpGateway: gateway, nodeRegistry, pluginRegistry: plugins });
+    const { runtime, supervisor, gateway, plugins, vault, policy } = await createLocalAgentRuntime(store, workflowServiceProxy, nodeRegistry);
+    var eventBus = createEventBus({ store, taskService: tasks, hashFn: sha256Hex, now: nowFn });
+    var triggers = null;
+    let triggersRef = null;
+    engine = createWorkflowEngine({
+      store, taskService: tasks, hashFn: sha256Hex, now: nowFn, financeHost: financeHostFromLocal(),
+      agentRuntime: runtime, agentSupervisor: supervisor, mcpGateway: gateway, nodeRegistry, pluginRegistry: plugins,
+      onExecutionFinished: (info) => (triggersRef ? triggersRef.handleExecutionFinished(info) : null),
+    });
     engineRef = engine;
     if (plugins) await plugins.rehydrate();
+    triggers = createTriggerService({
+      store, vault, policy, eventBus, taskService: tasks, now: nowFn,
+      engine: { createExecution: (args) => engine.createExecution(args) },
+      fullEngine: { runExecution: (id) => engine.runExecution(id) },
+      nodeRegistry,
+      pollTransportFactory: () => ({ async poll() { throw new Error("poll transports are configured in the cloud worker"); } }),
+      hmacSha256Hex: async (secret, msg) => sha256Hex(String(secret) + "|" + msg),
+      sha256HexFn: sha256Hex,
+      resolver: browserDnsResolver,
+      allowPrivateHostsForTest: isLocalOrigin(),
+    });
+    triggersRef = triggers;
+    eventBus.setRouter((event) => triggers.routeEvent(event));
   } catch (e) {
     root.textContent = String(e && e.message || e);
     return;
@@ -217,9 +237,11 @@ async function mountBuilder(workflowId) {
   for (const [val, key] of [["local", "localRun"], ["cloud", "cloudRun"]]) {
     const o = el("option", null, tr(key)); o.value = val; runLoc.appendChild(o);
   }
-  toolbar.append(back, nameInput, savedAt, publishBtn, runBtn, runLoc, versionsBtn, exportBtn, importLabel);
+  const triggersBtn = el("button", "btn small", tr("triggers")); triggersBtn.type = "button";
+  toolbar.append(back, nameInput, savedAt, publishBtn, runBtn, runLoc, versionsBtn, triggersBtn, exportBtn, importLabel);
 
   const versionsPanel = el("div", "card builder-panel"); versionsPanel.hidden = true;
+  const triggersPanel = el("div", "card builder-panel"); triggersPanel.hidden = true;
   const layout = el("div", "builder-layout");
   const palette = el("aside", "builder-palette card");
   const canvasWrap = el("div", "builder-canvas-wrap");
@@ -229,7 +251,7 @@ async function mountBuilder(workflowId) {
   layout.append(palette, canvasWrap, inspector);
   const errorsPanel = el("div", "builder-panel");
   const runPanel = el("div", "builder-panel");
-  root.append(toolbar, versionsPanel, layout, errorsPanel, runPanel);
+  root.append(toolbar, versionsPanel, triggersPanel, layout, errorsPanel, runPanel);
 
   // Single source of truth: the live registry (builtins + enabled
   // plugin nodes after rehydrate), falling back to the static catalog.
@@ -464,6 +486,32 @@ async function mountBuilder(workflowId) {
       }, { signal });
       wrap.append(lab, inp, btn);
       inspector.appendChild(wrap);
+    }
+    if (String(node.type || "").startsWith("trigger.")) {
+      const trigBox = el("div", "field trigger-settings");
+      trigBox.appendChild(el("h3", null, tr("triggerSettings")));
+      const syncBtn = el("button", "btn small", tr("syncTriggers")); syncBtn.type = "button";
+      syncBtn.addEventListener("click", async () => {
+        try {
+          await publish("Trigger sync", true);
+          await triggers.syncFromWorkflow(workflowId, { userId: "local" });
+          savedAt.textContent = tr("saved");
+        } catch (e) { savedAt.textContent = String(e && e.message || e); }
+        renderTriggersPanel();
+      }, { signal });
+      trigBox.appendChild(syncBtn);
+      const tickBtn = el("button", "btn small", tr("runTick")); tickBtn.type = "button";
+      tickBtn.addEventListener("click", async () => {
+        try {
+          await triggers.tick();
+          await triggers.processDueTasks({ run: true });
+          savedAt.textContent = tr("saved");
+        } catch (e) { savedAt.textContent = String(e && e.message || e); }
+        renderTriggersPanel();
+      }, { signal });
+      trigBox.appendChild(tickBtn);
+      trigBox.appendChild(el("p", "muted", tr("localEventsNote")));
+      inspector.appendChild(trigBox);
     }
     const disWrap = el("label", "field");
     const disCb = el("input"); disCb.type = "checkbox"; disCb.checked = !!node.disabled;
@@ -801,6 +849,60 @@ async function mountBuilder(workflowId) {
     selected = null;
     afterMutation();
   }
+
+  async function renderTriggersPanel() {
+    try {
+      const defs = await triggers.listTriggers({ userId: "local", workflowId });
+      const history = await eventBus.listHistory({ userId: "local", limit: 20 });
+      triggersPanel.replaceChildren(el("h2", null, tr("triggers")));
+      if (!defs.length) triggersPanel.appendChild(el("p", "muted", tr("noTriggers")));
+      for (const def of defs) {
+        const card = el("section", "card");
+        const head = el("div", "row-between");
+        head.append(el("strong", null, def.name || def.type),
+          el("span", "pill pill-draft", def.enabled ? tr("triggerEnabled") : tr("triggerDisabled")));
+        card.appendChild(head);
+        const when = (def.state && def.state.nextRunAt) || (def.state && def.state.nextPollAt) || "—";
+        card.appendChild(el("p", "muted",
+          def.type + " · " + tr("nextRun") + ": " + String(when) +
+          ((def.state && def.state.lastRunAt) ? " · " + tr("lastRun") + ": " + def.state.lastRunAt : "") +
+          (def.webhookPath ? "\n" + tr("webhookUrlPath") + ": " + def.webhookPath : "")));
+        if (def.state && def.state.lastError) card.appendChild(el("p", "muted", tr("lastError") + ": " + def.state.lastError));
+        const row = el("div", "btn-row");
+        const toggle = el("button", "btn small", def.enabled ? tr("disableTrigger") : tr("enableTrigger")); toggle.type = "button";
+        toggle.setAttribute("aria-pressed", def.enabled ? "true" : "false");
+        toggle.addEventListener("click", async () => {
+          await triggers.setEnabled(def.id, !def.enabled, { userId: "local" });
+          renderTriggersPanel();
+        }, { signal });
+        row.appendChild(toggle);
+        card.appendChild(row);
+        triggersPanel.appendChild(card);
+      }
+      triggersPanel.appendChild(el("h3", null, tr("eventHistory")));
+      if (!history.length) triggersPanel.appendChild(el("p", "muted", tr("noEvents")));
+      for (const ev of history) {
+        triggersPanel.appendChild(el("p", "muted", String(ev.receivedAt || "").slice(0, 16).replace("T", " ") + " · " + ev.type + " · " + ev.status));
+      }
+      triggersPanel.appendChild(el("p", "muted", tr("localEventsNote")));
+    } catch (e) {
+      triggersPanel.textContent = String(e && e.message || e);
+    }
+  }
+  triggersBtn.addEventListener("click", () => {
+    triggersPanel.hidden = !triggersPanel.hidden;
+    if (!triggersPanel.hidden) renderTriggersPanel();
+  }, { signal });
+
+  // Local device events (foreground only; Android background limits apply).
+  const onOnline = () => { triggers.publishLocalEvent({ type: "network.online", payload: { online: true } }).catch(() => {}); };
+  const onOffline = () => { triggers.publishLocalEvent({ type: "network.offline", payload: { online: false } }).catch(() => {}); };
+  window.addEventListener("online", onOnline, { signal });
+  window.addEventListener("offline", onOffline, { signal });
+  const onVis = () => {
+    if (document.visibilityState === "visible") triggers.publishLocalEvent({ type: "app.foreground", payload: {} }).catch(() => {});
+  };
+  document.addEventListener("visibilitychange", onVis, { signal });
 
   renderPalette();
   renderCanvas();
