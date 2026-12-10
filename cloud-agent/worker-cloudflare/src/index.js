@@ -24,6 +24,7 @@ import {
 import { fetchGuarded } from "../../core/ssrf.js";
 import { createNodeRegistry } from "../../core/nodes-registry.js";
 import { createPluginRegistry, samplePluginPackages, PluginError } from "../../core/plugins.js";
+import { createEventBus, createTriggerService, TriggerError } from "../../core/triggers.js";
 
 export const WORKER_VERSION = "phase4-cloudflare-v1";
 
@@ -37,6 +38,26 @@ async function sha256Hex(text) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
+async function hmacSha256Hex(secret, message) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(secret)), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(String(message)));
+  return [...new Uint8Array(sig)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+function workerPollTransportFactory() {
+  return (trigger) => ({
+    async poll({ cursor, parameters }) {
+      const url = parameters.url;
+      if (!url) throw new Error("poll url is required (feedId transports are app-side only)");
+      const res = await fetchGuarded(url, { resolver: dnsResolvePublic, fetchFn: (u, o) => fetch(u, o), headers: { accept: "application/json" } });
+      if (!res.ok) throw new Error("poll_http_" + res.status);
+      const data = res && typeof res.json === "function" ? await res.json().catch(() => null) : null;
+      const items = Array.isArray(data) ? data : (data && Array.isArray(data.items) ? data.items : []);
+      const nextCursor = data && data.cursor != null ? data.cursor : cursor;
+      return { items, cursor: nextCursor };
+    },
+  });
+}
+
 export function createWebCryptoAdapter(masterKeyB64) {
   let keyPromise = null;
   async function key() {
@@ -121,9 +142,25 @@ export function createCore(env = {}) {
   const workflowServiceProxy = { createWorkflow: (args) => engineRef.workflows.createWorkflow(args) };
   const agentRuntime = createAgentRuntime({ store, registry: agentRegistry, policy, vault, providers, workflowService: workflowServiceProxy, mcpGateway: gateway, pluginRegistry: plugins });
   const agentSupervisor = createSupervisor({ runtime: agentRuntime, registry: agentRegistry, store });
-  const engine = createWorkflowEngine({ store, taskService: tasks, hashFn: sha256Hex, agentRuntime, agentSupervisor, mcpGateway: gateway, nodeRegistry, pluginRegistry: plugins });
+  const eventBus = createEventBus({ store, taskService: tasks, hashFn: sha256Hex });
+  let triggersRef = null;
+  const engine = createWorkflowEngine({
+    store, taskService: tasks, hashFn: sha256Hex, agentRuntime, agentSupervisor, mcpGateway: gateway,
+    nodeRegistry, pluginRegistry: plugins,
+    onExecutionFinished: (info) => (triggersRef ? triggersRef.handleExecutionFinished(info) : null),
+  });
   engineRef = engine;
-  return { store, vault, policy, tasks, engine, gateway, plugins, agentRegistry, agentRuntime, agentSupervisor, providers };
+  const triggers = createTriggerService({
+    store, vault, policy, eventBus, taskService: tasks,
+    engine: { createExecution: (args) => engine.createExecution(args) },
+    fullEngine: { runExecution: (id) => engine.runExecution(id) },
+    nodeRegistry, pollTransportFactory: workerPollTransportFactory(),
+    hmacSha256Hex, sha256HexFn: sha256Hex,
+    resolver: dnsResolvePublic, allowPrivateHostsForTest: allowPrivate,
+  });
+  triggersRef = triggers;
+  eventBus.setRouter((event) => triggers.routeEvent(event));
+  return { store, vault, policy, tasks, engine, gateway, plugins, eventBus, triggers, agentRegistry, agentRuntime, agentSupervisor, providers };
 }
 
 function json(data, status = 200) {
@@ -141,6 +178,8 @@ async function readBody(request) {
 }
 function errorResponse(e) {
   if (e && e.name === "PluginError") return json({ error: e.code || "plugin_error", message: e.message, errors: e.errors || undefined }, 400);
+  if (e && e.name === "TriggerError") return json({ error: e.code || "trigger_error", message: e.message }, 400);
+  if (e && e.name === "SsrfError") return json({ error: "ssrf_blocked", message: e.message }, 400);
   if (e && e.name === "NotFoundError") return json({ error: "not_found", message: e.message }, 404);
   if (e && e.name === "ValidationError") return json({ error: "validation_failed", errors: e.errors || [] }, 400);
   if (e && e.name === "IntegrityError") return json({ error: "integrity_error", message: e.message }, 400);
@@ -200,6 +239,17 @@ export default {
     // token); its protection is the unguessable state + PKCE verifier
     // vaulted at /start time. Every other route requires the token.
     const isOAuthCallback = seg[0] === "bridges" && seg[2] === "oauth" && seg[3] === "callback" && request.method === "GET";
+    const isWebhookIngress = seg[0] === "triggers" && seg[1] === "webhook" && seg[2] && request.method === "POST";
+    if (isWebhookIngress) {
+      const core = createCore(env);
+      try {
+        const rawBody = await request.text();
+        const headers = {};
+        request.headers.forEach((v, k) => { headers[String(k).toLowerCase()] = v; });
+        const res = await core.triggers.handleWebhook({ slug: seg[2], rawBody, headers });
+        return json(res.body, res.status);
+      } catch (e) { return errorResponse(e); }
+    }
     if (!isOAuthCallback && !(await authorized(request, env))) return json({ error: "unauthorized" }, 401);
     const core = createCore(env);
     try {
@@ -389,6 +439,64 @@ export default {
           }
         }
       }
+      if (seg[0] === "triggers") {
+        if (request.method === "GET" && seg.length === 1) {
+          return json({ triggers: await core.triggers.listTriggers({ userId: "local" }), types: core.triggers.listTriggerTypes() });
+        }
+        if (request.method === "POST" && seg.length === 1) {
+          const body = await readBody(request);
+          return json(await core.triggers.createTrigger({ ...body, userId: "local" }), 201);
+        }
+        if (request.method === "POST" && seg[1] === "tick") {
+          const ticked = await core.triggers.tick();
+          const processed = await core.triggers.processDueTasks({ run: true });
+          return json({ ...ticked, processed });
+        }
+        if (seg[1] && seg[1] !== "tick" && seg[1] !== "webhook") {
+          const triggerId = seg[1];
+          if (request.method === "GET" && seg.length === 2) {
+            const rec = await core.triggers.getTrigger(triggerId, { userId: "local" });
+            if (!rec) return json({ error: "not_found" }, 404);
+            return json(rec);
+          }
+          if (request.method === "PUT" && seg.length === 2) {
+            const body = await readBody(request);
+            return json(await core.triggers.updateTrigger(triggerId, { ...body, userId: "local" }));
+          }
+          if (request.method === "DELETE" && seg.length === 2) {
+            return json(await core.triggers.deleteTrigger(triggerId, { userId: "local" }));
+          }
+          if (request.method === "POST" && seg[2] === "enable") return json(await core.triggers.setEnabled(triggerId, true, { userId: "local" }));
+          if (request.method === "POST" && seg[2] === "disable") return json(await core.triggers.setEnabled(triggerId, false, { userId: "local" }));
+          if (request.method === "POST" && seg[2] === "fire") {
+            const body = await readBody(request);
+            return json(await core.triggers.fireTrigger(triggerId, { userId: "local", payload: body.payload || {} }));
+          }
+          if (request.method === "POST" && seg[2] === "poll") {
+            return json(await core.triggers.runPoll(triggerId, { userId: "local", force: true }));
+          }
+        }
+      }
+      if (seg[0] === "events") {
+        if (request.method === "GET" && seg.length === 1) {
+          const type = url.searchParams.get("type") || undefined;
+          return json({ events: await core.eventBus.listHistory({ userId: "local", type }) });
+        }
+        if (request.method === "POST" && seg[1] === "publish") {
+          const body = await readBody(request);
+          return json(await core.eventBus.publish({ ...body, userId: "local" }), 201);
+        }
+        if (request.method === "POST" && seg[1] && seg[2] === "retry") {
+          return json(await core.eventBus.retryFailed(seg[1]));
+        }
+        if (request.method === "POST" && seg[1] === "process") {
+          return json(await core.triggers.processDueTasks({ run: true }));
+        }
+      }
+      if (request.method === "POST" && seg[0] === "trigger-approvals" && seg[1] && seg[2] === "decide") {
+        const body = await readBody(request);
+        return json(await core.triggers.decideTriggerApproval(seg[1], body.decision === "rejected" ? "rejected" : "approved", { userId: "local", run: true }));
+      }
       if (request.method === "POST" && seg[0] === "sync" && seg[1] === "import") {
         return handleSyncImport(core, await readBody(request));
       }
@@ -412,6 +520,8 @@ export default {
         const body = msg.body || {};
         if (body.executionId) {
           await runExecutionMessage(core, env, body.executionId);
+        } else if (body.triggerDispatch) {
+          await core.triggers.processDueTasks({ run: true });
         } else {
           const claim = await core.tasks.claimNext({ workerId: "cf-queue", leaseSeconds: 30 });
           if (claim) {
@@ -441,6 +551,12 @@ export default {
       }
     } catch (e) {
       try { await appendAudit(core.store, { actor: "system", action: "discovery.refresh_failed", detail: { error: String((e && e.message) || e) } }); } catch { /* ignore */ }
+    }
+    try {
+      await core.triggers.tick();
+      await core.triggers.processDueTasks({ run: false });
+    } catch (e) {
+      try { await appendAudit(core.store, { actor: "system", action: "trigger.tick_failed", detail: { error: String((e && e.message) || e) } }); } catch { /* ignore */ }
     }
     const made = await core.tasks.materializeSchedules();
     for (const task of made) {

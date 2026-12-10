@@ -150,6 +150,12 @@ export function computeNextScheduleRun(config, afterIso) {
     if (!Number.isInteger(intervalMs) || intervalMs < 1000) throw new TriggerError("invalid_config", "intervalMs must be an integer >= 1000");
     if (!Number.isFinite(anchor)) throw new TriggerError("invalid_config", "anchorAt is not a valid timestamp");
     if (anchor > afterMs) return new Date(anchor).toISOString();
+    // config.fromIso (first-fire floor): when a trigger is first armed with
+    // an anchor in the past, the latest slot <= now is due immediately.
+    if (config.fireLatestPast) {
+      const steps = Math.floor((afterMs - anchor) / intervalMs);
+      return new Date(anchor + steps * intervalMs).toISOString();
+    }
     const steps = Math.floor((afterMs - anchor) / intervalMs) + 1;
     return new Date(anchor + steps * intervalMs).toISOString();
   }

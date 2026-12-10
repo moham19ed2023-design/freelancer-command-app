@@ -34,7 +34,9 @@ CREATE TABLE IF NOT EXISTS approvals (
   status TEXT NOT NULL,
   expires_at TEXT,
   created_at TEXT NOT NULL,
-  decided_at TEXT
+  decided_at TEXT,
+  trigger_id TEXT,
+  task_id TEXT
 );
 
 -- Append-only by application contract: the store exposes no update/delete.

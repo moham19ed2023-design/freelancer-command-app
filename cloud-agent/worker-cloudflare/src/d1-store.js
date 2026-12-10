@@ -61,13 +61,13 @@ export class D1Store {
   }
 
   async insertApproval(a) {
-    await this.stmt(`INSERT INTO approvals (id,user_id,bridge_id,tool_name,payload_hash,status,expires_at,created_at,decided_at) VALUES (?,?,?,?,?,?,?,?,?)`,
-      a.id, a.userId, a.bridgeId || null, a.toolName, a.payloadHash, a.status, a.expiresAt || null, a.createdAt, a.decidedAt || null).run();
+    await this.stmt(`INSERT INTO approvals (id,user_id,bridge_id,tool_name,payload_hash,status,expires_at,created_at,decided_at,trigger_id,task_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      a.id, a.userId, a.bridgeId || null, a.toolName, a.payloadHash, a.status, a.expiresAt || null, a.createdAt, a.decidedAt || null, a.triggerId || null, a.taskId || null).run();
     return this.getApproval(a.id);
   }
   async getApproval(id) {
     const r = await this.stmt(`SELECT id,user_id,bridge_id,tool_name,payload_hash,status,expires_at,created_at,decided_at FROM approvals WHERE id=?`, id).first();
-    return r ? { id: r.id, userId: r.user_id, bridgeId: r.bridge_id, toolName: r.tool_name, payloadHash: r.payload_hash, status: r.status, expiresAt: r.expires_at, createdAt: r.created_at, decidedAt: r.decided_at } : null;
+    return r ? { id: r.id, userId: r.user_id, bridgeId: r.bridge_id, toolName: r.tool_name, payloadHash: r.payload_hash, status: r.status, expiresAt: r.expires_at, createdAt: r.created_at, decidedAt: r.decided_at, triggerId: r.trigger_id || null, taskId: r.task_id || null } : null;
   }
   async updateApproval(id, patch) {
     const cur = await this.getApproval(id);
